@@ -97,8 +97,7 @@ pub async fn collect_from(db: &Db, session: &dyn RemoteExec, vm: &Vm) -> Result<
     let previous = db.latest_snapshot(vm.id).await.map_err(|e| store_err(&e))?;
     let events = previous
         .filter(|_| derive_events)
-        .map(|p| diff(&p, &snapshot))
-        .unwrap_or_default();
+        .map_or_default(|p| diff(&p, &snapshot));
     db.record_snapshot(vm.id, SOURCE, &snapshot, &events)
         .await
         .map_err(|e| store_err(&e))?;

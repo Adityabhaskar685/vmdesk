@@ -280,7 +280,7 @@ impl Backend {
             let done = agent_install::install(&db, session.as_ref(), vm, &binary).await;
             transport.close_all().await;
             let done = done?;
-            let version = db.agent(vm).await?.map(|a| a.version).unwrap_or_default();
+            let version = db.agent(vm).await?.map_or_default(|a| a.version);
             Ok(format!(
                 "agent {version} running on {} under {}",
                 target.name, done.supervisor

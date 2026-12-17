@@ -378,8 +378,7 @@ pub(crate) async fn refresh_in(
     }
     let repos: Vec<String> = latest_snapshot_in(conn, vm)
         .await?
-        .map(|s| s.repos.into_iter().map(|r| r.path).collect())
-        .unwrap_or_default();
+        .map_or_default(|s| s.repos.into_iter().map(|r| r.path).collect());
     store(conn, vm, &stored, &derive(&events, &repos)).await
 }
 

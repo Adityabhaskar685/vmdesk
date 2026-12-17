@@ -126,15 +126,11 @@ fn config(vm: &Vm, all: &[Vm], vmdesk: &Path) -> String {
         // Without this ssh would record the target's key under the alias only.
         let _ = writeln!(out, "  HostKeyAlias {}", vm.name);
     }
-    let names: Vec<&str> = vm
-        .paths
-        .first()
-        .map(|p| {
-            p.jumps_hosts()
-                .filter_map(|id| all.iter().find(|v| v.id == id).map(|v| v.name.as_str()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let names: Vec<&str> = vm.paths.first().map_or_default(|p| {
+        p.jumps_hosts()
+            .filter_map(|id| all.iter().find(|v| v.id == id).map(|v| v.name.as_str()))
+            .collect()
+    });
     if !names.is_empty() {
         let _ = writeln!(out, "  # via {}", names.join(" -> "));
     }

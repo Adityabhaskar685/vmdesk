@@ -1154,8 +1154,7 @@ impl AppView {
                     .vms
                     .iter()
                     .find(|v| v.id == vm)
-                    .map(|v| v.name.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|v| v.name.clone());
                 let add = self.backend.add_note(vm, body);
                 Box::pin(async move {
                     let note = add.await.context("adding the note")?;
@@ -2354,23 +2353,19 @@ impl AppView {
 
     /// `direct`, or `via bastion → inner` for the VM's preferred path.
     fn path_text(&self, vm: &Vm) -> String {
-        let via: Vec<&str> = vm
-            .paths
-            .first()
-            .map(|p| {
-                p.hops
-                    .iter()
-                    .filter_map(|h| match h {
-                        Hop::Jump { via } => self
-                            .vms
-                            .iter()
-                            .find(|v| v.id == *via)
-                            .map(|v| v.name.as_str()),
-                        Hop::Direct => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let via: Vec<&str> = vm.paths.first().map_or_default(|p| {
+            p.hops
+                .iter()
+                .filter_map(|h| match h {
+                    Hop::Jump { via } => self
+                        .vms
+                        .iter()
+                        .find(|v| v.id == *via)
+                        .map(|v| v.name.as_str()),
+                    Hop::Direct => None,
+                })
+                .collect()
+        });
         if via.is_empty() {
             "direct".to_owned()
         } else {
@@ -2466,8 +2461,7 @@ impl AppView {
         let login = vm
             .endpoints
             .first()
-            .map(|e| format!("{}@{}:{}", vm.username, e.address, e.port))
-            .unwrap_or_default();
+            .map_or_default(|e| format!("{}@{}:{}", vm.username, e.address, e.port));
         let mut facts = vec![self.path_text(vm)];
         if let Some(s) = status {
             facts.push(ssh_fact(s.ssh).to_owned());

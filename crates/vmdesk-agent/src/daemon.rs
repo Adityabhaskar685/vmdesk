@@ -124,7 +124,7 @@ async fn lock(home: &Home) -> Result<Option<std::fs::File>> {
 
 async fn collect(store: &Store, prev: &mut Option<Snapshot>) -> Result<usize> {
     let next = take_snapshot().await?;
-    let events = prev.as_ref().map(|p| diff(p, &next)).unwrap_or_default();
+    let events = prev.as_ref().map_or_default(|p| diff(p, &next));
     store.record(&next, &events).await?;
     *prev = Some(next);
     Ok(events.len())

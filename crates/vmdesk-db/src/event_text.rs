@@ -290,11 +290,7 @@ const KINDS: &[Kind] = &[
             ])
             .detail(Some(vec![
                 code(e.str("repo")),
-                plain(
-                    e.opt("from")
-                        .map(|f| format!(" · was {f}"))
-                        .unwrap_or_default(),
-                ),
+                plain(e.opt("from").map_or_default(|f| format!(" · was {f}"))),
             ]))
         },
     },
@@ -303,10 +299,7 @@ const KINDS: &[Kind] = &[
         category: Category::Git,
         ended: false,
         describe: |e| {
-            let on = e
-                .opt("branch")
-                .map(|b| format!(" on {b}"))
-                .unwrap_or_default();
+            let on = e.opt("branch").map_or_default(|b| format!(" on {b}"));
             let sha: String = e.str("sha").chars().take(7).collect();
             Text::new(vec![plain(format!("Committed{on}: {}", e.str("subject")))])
                 .detail(Some(vec![code(e.str("repo")), plain(" · "), code(sha)]))
@@ -335,10 +328,7 @@ const KINDS: &[Kind] = &[
         category: Category::Network,
         ended: false,
         describe: |e| {
-            let by = e
-                .opt("process")
-                .map(|p| format!(" by {p}"))
-                .unwrap_or_default();
+            let by = e.opt("process").map_or_default(|p| format!(" by {p}"));
             Text::new(vec![plain(format!(
                 "Port {} opened{by}",
                 e.int("port").unwrap_or(0)
@@ -470,7 +460,7 @@ fn status_changed(e: &Event) -> Text {
 }
 
 fn ssh_text(was: SshState, now: SshState, route: Option<&str>, why: Option<&str>) -> Text {
-    let via = route.map(|r| format!(" via {r}")).unwrap_or_default();
+    let via = route.map_or_default(|r| format!(" via {r}"));
     let reason = match now {
         SshState::Ok | SshState::NotChecked => "",
         SshState::AuthFailed => "login refused",

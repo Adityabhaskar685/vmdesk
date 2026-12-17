@@ -57,8 +57,7 @@ pub async fn status(db: &Db, names: &[String], watch: bool) -> anyhow::Result<()
             let before = c
                 .previous
                 .as_ref()
-                .map(|p| state_label(&c.vm, Some(p)))
-                .unwrap_or_default();
+                .map_or_default(|p| state_label(&c.vm, Some(p)));
             println!(
                 "{}  {}: {before} -> {}  [ssh {}, agent {}]",
                 Local::now().format("%H:%M:%S"),

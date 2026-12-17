@@ -302,7 +302,7 @@ fn ports_card(s: &Snapshot) -> Div {
             .map(|l| {
                 vec![
                     format!("{}:{}", l.addr, l.port),
-                    l.pid.map(|p| p.to_string()).unwrap_or_default(),
+                    l.pid.map_or_default(|p| p.to_string()),
                     l.process.clone().unwrap_or_default(),
                 ]
             })
@@ -339,8 +339,7 @@ fn repos_card(s: &Snapshot) -> Div {
                     },
                     r.last_commit
                         .as_ref()
-                        .map(|c| format!("{} · {}", c.subject, since(c.time)))
-                        .unwrap_or_default(),
+                        .map_or_default(|c| format!("{} · {}", c.subject, since(c.time))),
                 ]
             })
             .collect(),

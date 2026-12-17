@@ -67,14 +67,11 @@ fn print_snapshot(name: &str, s: &Snapshot) {
 
 fn print_system(name: &str, s: &Snapshot) {
     let sys = &s.system;
-    let taken = s
-        .taken_at
-        .map(|t| {
-            t.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_default();
+    let taken = s.taken_at.map_or_default(|t| {
+        t.with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    });
     println!(
         "{name} ({}) · {} · kernel {} · taken {taken}",
         sys.hostname, sys.os, sys.kernel
@@ -146,7 +143,7 @@ fn print_listeners(s: &Snapshot) {
             [
                 format!("{}:{}", l.addr, l.port),
                 l.process.clone().unwrap_or_default(),
-                l.pid.map(|p| p.to_string()).unwrap_or_default(),
+                l.pid.map_or_default(|p| p.to_string()),
             ]
         })
         .collect();
@@ -173,8 +170,7 @@ fn print_repos(s: &Snapshot) {
                 },
                 r.last_commit
                     .as_ref()
-                    .map(|c| format!("{} ago: {}", ago(c.time), c.subject))
-                    .unwrap_or_default(),
+                    .map_or_default(|c| format!("{} ago: {}", ago(c.time), c.subject)),
             ]
         })
         .collect();
@@ -232,7 +228,7 @@ pub(crate) fn event_cells(e: &TimelineEntry) -> [String; 4] {
         text.category.name().to_owned(),
         e.source_tag().to_owned(),
         text_of(&text.title),
-        text.detail.as_deref().map(text_of).unwrap_or_default(),
+        text.detail.as_deref().map_or_default(text_of),
     ]
 }
 

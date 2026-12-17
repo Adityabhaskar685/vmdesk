@@ -72,11 +72,7 @@ async fn install(db: &Db, args: InstallArgs, verb: &str) -> anyhow::Result<()> {
     let done = agent_install::install(db, session.as_ref(), vm.id, &binary).await;
     t.close_all().await;
     let done = done?;
-    let version = db
-        .agent(vm.id)
-        .await?
-        .map(|a| a.version)
-        .unwrap_or_default();
+    let version = db.agent(vm.id).await?.map_or_default(|a| a.version);
     println!(
         "{verb} vmdesk-agent {version} on {} (runs under {}); {}",
         vm.name,
@@ -181,8 +177,8 @@ fn row(vm: &Vm, state: AgentState, agent: Option<&AgentRecord>, detail: String) 
     [
         vm.name.clone(),
         state.to_string(),
-        agent.map(|a| a.version.clone()).unwrap_or_default(),
-        agent.map(|a| a.last_seq.to_string()).unwrap_or_default(),
+        agent.map_or_default(|a| a.version.clone()),
+        agent.map_or_default(|a| a.last_seq.to_string()),
         contact,
         detail,
     ]

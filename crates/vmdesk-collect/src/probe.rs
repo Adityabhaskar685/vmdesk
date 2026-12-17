@@ -443,7 +443,7 @@ fn parse_listeners(body: &str) -> Vec<Listener> {
             let f: Vec<&str> = l.split_whitespace().collect();
             let local = f.get(3)?;
             let (addr, port) = local.rsplit_once(':')?;
-            let users = f.get(5..).map(|r| r.join(" ")).unwrap_or_default();
+            let users = f.get(5..).map_or_default(|r| r.join(" "));
             let process = users
                 .split("((\"")
                 .nth(1)

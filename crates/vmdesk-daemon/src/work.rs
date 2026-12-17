@@ -184,7 +184,7 @@ pub async fn notes(db: &Db, name: &str) -> anyhow::Result<()> {
         .map(|n| {
             [
                 local(n.created_at),
-                n.session.map(short).unwrap_or_default(),
+                n.session.map_or_default(short),
                 n.body.clone(),
             ]
         })
