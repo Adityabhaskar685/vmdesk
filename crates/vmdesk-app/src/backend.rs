@@ -491,6 +491,22 @@ impl Backend {
         })
     }
 
+    pub fn set_favourite(
+        &self,
+        vm: VmId,
+        favourite: bool,
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        let db = self.db.clone();
+        self.run(async move {
+            let patch = VmPatch {
+                favourite: Some(favourite),
+                ..VmPatch::default()
+            };
+            db.update_vm(vm, patch).await?;
+            Ok(())
+        })
+    }
+
     /// Removes a VM with its keychain password and terminal files. Fails while another
     /// VM uses it as a jump host.
     pub fn remove_vm(&self, vm: VmId) -> impl Future<Output = anyhow::Result<String>> + use<> {

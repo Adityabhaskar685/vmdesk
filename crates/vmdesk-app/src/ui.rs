@@ -917,6 +917,24 @@ impl AppView {
         cx.notify();
     }
 
+    /// Makes `id` a favourite, which is listed first and checked every minute, or stops it
+    /// being one.
+    fn set_favourite(&mut self, id: VmId, favourite: bool, cx: &mut Context<Self>) {
+        let job = self.backend.set_favourite(id, favourite);
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            this.update(cx, |v, cx| match res {
+                Ok(()) => v.reload(cx),
+                Err(e) => {
+                    v.message = Some((format!("changing favourites: {e:#}"), true));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_terminal(&mut self, id: VmId, cx: &mut Context<Self>) {
         let job = self.backend.open_terminal(id);
         cx.spawn(async move |this, cx| {
@@ -1576,6 +1594,14 @@ fn ssh_fact(ssh: SshState) -> &'static str {
     }
 }
 
+/// The star beside a favourite's name in the list.
+fn favourite_mark(name: &str) -> gpui::Div {
+    div()
+        .debug_selector(|| format!("{name} favourite"))
+        .flex_shrink_0()
+        .child(icon(Icon::Star, px(12.), palette().amber))
+}
+
 /// Confirmation before removing a VM.
 fn remove_panel(vm: &Vm, cx: &mut Context<AppView>) -> gpui::Div {
     let id = vm.id;
@@ -1824,6 +1850,7 @@ impl AppView {
                                     .text_ellipsis()
                                     .child(vm.name.clone()),
                             )
+                            .when(vm.favourite, |d| d.child(favourite_mark(&vm.name)))
                             .when(agent, |d| {
                                 d.child(
                                     div()
@@ -2383,6 +2410,7 @@ impl AppView {
 
     fn more_menu(&self, vm: &Vm, cx: &mut Context<Self>) -> gpui::Div {
         let id = vm.id;
+        let favourite = vm.favourite;
         let agent_action = self.agent_view(id).map(|a| a.action());
         let idle = self.busy.is_none() && self.confirm != Some(Confirm::RemoveAgent(id));
         div()
@@ -2427,6 +2455,24 @@ impl AppView {
                                         this.check(id, cx);
                                     }),
                                 ))
+                                .child(
+                                    menu_action(
+                                        "favourite",
+                                        if favourite {
+                                            "Remove from favourites"
+                                        } else {
+                                            "Add to favourites"
+                                        },
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.menu_open = false;
+                                            this.set_favourite(id, !favourite, cx);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
                                 .child(menu_action("edit", "Edit VM…", false).on_click(
                                     cx.listener(move |this, _, window, cx| {
                                         this.menu_open = false;

@@ -1509,3 +1509,32 @@ fn a_shell_that_has_not_changed_is_not_drawn_again(cx: &mut TestAppContext) {
     settle(cx);
     assert!(count(cx, &quiet) > before.0, "a resized shell is drawn");
 }
+
+#[gpui::test]
+fn a_favourite_is_set_from_the_menu_and_listed_first(cx: &mut TestAppContext) {
+    let env = env();
+    let lab = seed_vm(&env, AgentState::Unknown, None);
+    add_vm(&env, "alpha");
+    let (view, cx) = open_lab(cx, &env);
+    let first = |v: &AppView| v.visible()[0].id;
+    assert_ne!(view.read_with(cx, |v, _| first(v)), lab, "by name");
+    assert!(!shown(cx, "lab favourite"));
+
+    click(cx, "more");
+    settle(cx);
+    click(cx, "favourite");
+    wait(cx, &view, "lab listed first", |v| first(v) == lab);
+    assert!(shown(cx, "lab favourite"));
+    assert!(
+        env.rt
+            .block_on(env.backend.db.get_vm(lab))
+            .unwrap()
+            .favourite
+    );
+
+    click(cx, "more");
+    settle(cx);
+    click(cx, "favourite");
+    wait(cx, &view, "lab back in its place", |v| first(v) != lab);
+    assert!(!shown(cx, "lab favourite"));
+}

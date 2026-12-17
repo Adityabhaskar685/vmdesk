@@ -17,6 +17,7 @@ pub enum Icon {
     SplitColumn,
     Check,
     Palette,
+    Star,
     WinMinimize,
     WinMaximize,
     WinRestore,
@@ -29,6 +30,7 @@ enum Stroke {
 }
 
 impl Icon {
+    #[allow(clippy::too_many_lines)] // a table with one entry per icon
     fn strokes(self) -> &'static [Stroke] {
         match self {
             Self::Search => &[
@@ -100,6 +102,19 @@ impl Icon {
                 Stroke::Line(&[(6., 6.), (6., 4.), (12., 4.), (12., 10.), (10., 10.)]),
             ],
             Self::Check => &[Stroke::Line(&[(3.5, 8.5), (6.5, 11.5), (12.5, 4.5)])],
+            Self::Star => &[Stroke::Line(&[
+                (8., 2.),
+                (9.8, 5.8),
+                (13.9, 6.3),
+                (10.9, 9.1),
+                (11.6, 13.2),
+                (8., 11.2),
+                (4.4, 13.2),
+                (5.1, 9.1),
+                (2.1, 6.3),
+                (6.2, 5.8),
+                (8., 2.),
+            ])],
             // A painter's palette: an outline with three paint dots.
             Self::Palette => &[
                 Stroke::Circle {

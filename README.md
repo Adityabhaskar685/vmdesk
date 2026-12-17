@@ -82,8 +82,9 @@ vmdesk-app build-01   # open with a VM selected (name, alias or id)
 The window has three parts:
 
 - **The machine list** on the left groups your VMs into **Online**, **Needs attention** and
-  **Offline**. Each shows a status dot and one line: what you were doing there, or why it cannot
-  be reached. Type to filter, use ↑/↓ to move, and press Esc to clear the filter. **+** adds a VM.
+  **Offline**, favourites (★) first in each. Each shows a status dot and one line: what you
+  were doing there, or why it cannot be reached. Type to filter, use ↑/↓ to move, and press Esc
+  to clear the filter. **+** adds a VM.
 - **The top bar** holds a tab per open machine (the selected one, and every machine whose
   shells are running), the selected machine's views, **Search events** and the theme picker.
 - **The machine page** shows the VM's name and state, one line with its login, path, SSH result
@@ -151,7 +152,8 @@ installed of Ghostty, `x-terminal-emulator`, Ptyxis, GNOME Terminal, kitty and x
   keys, a key file, or a password in the OS keychain) and an optional jump host.
 - **Refresh** collects a new snapshot. The open VM is also collected every 2 minutes while it is
   reachable.
-- **⋯** holds **Check now**, **Edit VM…**, **Open in external terminal**, **Remove VM…**, and
+- **⋯** holds **Check now**, **Add to favourites**, **Edit VM…**,
+  **Open in external terminal**, **Remove VM…**, and
   **Install agent**, **Upgrade agent** or **Remove agent…**. Removing a VM deletes it from
   VMDesk with its history, host keys and stored password; the VM itself is not touched.
 - **Review host key…** appears when a VM's host key is new or has changed. It shows the
@@ -191,6 +193,7 @@ vmdesk import                        # import them; re-running refreshes them
 vmdesk list                          # or: vmdesk list --tag ci, vmdesk list bastion
 vmdesk add build-02 192.0.2.12 -l dev --via bastion   # repeat --via for a chain
 vmdesk edit build-02 --key ~/.ssh/id_lab              # or --user, or --agent
+vmdesk edit build-02 --favourite                      # or --no-favourite
 vmdesk set-password build-02         # log in with a password from the OS keychain
 vmdesk remove build-02
 

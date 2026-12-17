@@ -51,6 +51,9 @@ struct AddArgs {
     key: Option<PathBuf>,
     #[arg(long)]
     tag: Vec<String>,
+    /// List it first and check it every minute.
+    #[arg(long)]
+    favourite: bool,
 }
 
 #[derive(Subcommand)]
@@ -87,7 +90,7 @@ enum Cmd {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
-    /// Change the user or key used to log in to a VM.
+    /// Change the user or key used to log in to a VM, or whether it is a favourite.
     Edit {
         /// VM name, alias or id.
         vm: String,
@@ -100,6 +103,12 @@ enum Cmd {
         /// Authenticate with ssh-agent and the default keys in ~/.ssh instead of a key file.
         #[arg(long)]
         agent: bool,
+        /// List it first and check it every minute.
+        #[arg(long, conflicts_with = "no_favourite")]
+        favourite: bool,
+        /// Stop treating it as a favourite.
+        #[arg(long)]
+        no_favourite: bool,
     },
     /// Pipe stdio to a VM's SSH port over its connection path.
     ///
@@ -253,7 +262,12 @@ fn main() -> anyhow::Result<ExitCode> {
                 user,
                 key,
                 agent,
-            } => edit(&open_db(&data_dir).await?, &vm, user, key, agent).await?,
+                favourite,
+                no_favourite,
+            } => {
+                let favourite = (favourite || no_favourite).then_some(favourite);
+                edit(&open_db(&data_dir).await?, &vm, user, key, agent, favourite).await?;
+            }
             Cmd::Proxy {
                 vm,
                 accept_new_host_keys,
@@ -364,10 +378,11 @@ async fn edit(
     user: Option<String>,
     key: Option<PathBuf>,
     agent: bool,
+    favourite: Option<bool>,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
-        user.is_some() || key.is_some() || agent,
-        "nothing to change: pass --user, --key or --agent"
+        user.is_some() || key.is_some() || agent || favourite.is_some(),
+        "nothing to change: pass --user, --key, --agent, --favourite or --no-favourite"
     );
     let credential = match key {
         Some(path) => Some(key_credential(&path)?),
@@ -380,6 +395,7 @@ async fn edit(
             VmPatch {
                 username: user,
                 credential,
+                favourite,
                 ..VmPatch::default()
             },
         )
@@ -390,7 +406,8 @@ async fn edit(
         CredentialRef::KeyChain(e) => format!("keychain {e}"),
         CredentialRef::CloudProvider(p) => format!("cloud profile {p}"),
     };
-    println!("{}: user {}, {auth}", vm.name, vm.username);
+    let favourite = if vm.favourite { ", favourite" } else { "" };
+    println!("{}: user {}, {auth}{favourite}", vm.name, vm.username);
     Ok(())
 }
 
@@ -424,7 +441,7 @@ async fn add(db: &Db, args: AddArgs) -> anyhow::Result<()> {
             }],
             paths,
             tags: args.tag,
-            favourite: false,
+            favourite: args.favourite,
         })
         .await?;
     println!("added {} ({})", vm.name, vm.id);
@@ -490,12 +507,21 @@ async fn list(data_dir: &Path, tag: Option<String>, q: Option<String>) -> anyhow
         })
         .await?;
     let states = db.all_status().await?;
-    let rows: Vec<[String; 7]> = shown
+    let rows: Vec<[String; 8]> = shown
         .iter()
         .map(|vm| row(vm, &names, states.get(&vm.id)))
         .collect();
     print_table(
-        &["NAME", "USER", "ADDRESS", "VIA", "STATE", "SOURCE", "TAGS"],
+        &[
+            "NAME",
+            "USER",
+            "ADDRESS",
+            "VIA",
+            "STATE",
+            "SOURCE",
+            "TAGS",
+            "FAVOURITE",
+        ],
         &rows,
     );
     Ok(())
@@ -505,7 +531,7 @@ fn row(
     vm: &Vm,
     names: &HashMap<vmdesk_core::VmId, &str>,
     state: Option<&vmdesk_core::VmStatus>,
-) -> [String; 7] {
+) -> [String; 8] {
     let address = vm
         .endpoints
         .first()
@@ -536,6 +562,7 @@ fn row(
         status::state_label(vm, state),
         source,
         vm.tags.join(","),
+        if vm.favourite { "yes" } else { "" }.to_owned(),
     ]
 }
 
