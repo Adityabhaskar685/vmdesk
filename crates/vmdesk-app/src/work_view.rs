@@ -13,6 +13,7 @@ use vmdesk_db::{Line, Note, NoteId, SessionId, Span, WorkSession, code, plain, t
 use crate::field::TextField;
 use crate::icon::{Icon, icon};
 use crate::kit::{Button, button, card, label, pill};
+use crate::launch::Launch;
 use crate::theme::{MONO, Tone, card_fill, palette, radius, space, text};
 use crate::timeline_view::day_header;
 use crate::ui::AppView;
@@ -30,6 +31,8 @@ pub struct CurrentWorkView {
     pub note: Option<NoteRow>,
     /// The VM's latest session.
     pub session: Option<SessionRow>,
+    /// How to go back to it.
+    pub resume: Option<Launch>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -258,6 +261,7 @@ pub fn present_work(
         ) => doing(w, anchor, now),
     };
     CurrentWorkView {
+        resume: work.and_then(Launch::resume),
         doing,
         note: session.as_ref().and_then(|s| s.notes.first().cloned()),
         session,
@@ -485,6 +489,23 @@ pub fn card_view(
                             .child("Add note")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.start_note(window, cx);
+                            })),
+                    )
+                })
+                .when_some(view.resume.clone(), |d, launch| {
+                    let what = match &launch {
+                        Launch::Tmux(_) => "Resume",
+                        _ => "Open shell there",
+                    };
+                    d.child(
+                        button(Button::Primary, "resume")
+                            .h(px(26.))
+                            .px(space::S)
+                            .text_size(text::META)
+                            .child(icon(Icon::Terminal, px(12.), palette().on_accent))
+                            .child(what)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.launch(launch.clone(), window, cx);
                             })),
                     )
                 }),
@@ -834,7 +855,8 @@ mod tests {
             CurrentWorkView {
                 doing: Doing::Unknown,
                 note: None,
-                session: None
+                session: None,
+                resume: None
             }
         );
         let idle = CurrentWork {

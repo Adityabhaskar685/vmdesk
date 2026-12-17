@@ -63,11 +63,17 @@ pub fn frame(window: &mut Window, content: AnyElement) -> AnyElement {
             .into_any_element();
     };
     window.set_client_inset(SHADOW);
+    // Filling the screen it covers other windows, whose text would show through its own.
+    let fill = if tiling.is_tiled() || window.is_maximized() {
+        rgb(palette().bg)
+    } else {
+        window_fill()
+    };
     let inner = div()
         .size_full()
         .overflow_hidden()
         .cursor(CursorStyle::Arrow)
-        .bg(window_fill())
+        .bg(fill)
         .border_color(rgb(palette().border))
         .when(!(tiling.top || tiling.left), |d| d.rounded_tl(ROUNDING))
         .when(!(tiling.top || tiling.right), |d| d.rounded_tr(ROUNDING))

@@ -9,7 +9,8 @@ use vmdesk_db::TimelineEntry;
 use vmdesk_proto::{Disk, RepoInfo, Snapshot};
 
 use crate::kit::{card, col, count_badge, dot, label, mono, table};
-use crate::theme::{MONO, palette, space, text};
+use crate::launch::Launch;
+use crate::theme::{MONO, palette, radius, space, text, tint};
 use crate::timeline_view::{describe, marker, sentence, time_cell};
 use crate::ui::{AppView, Tab};
 
@@ -237,7 +238,8 @@ fn running(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) ->
         } else {
             format!("tmux · {}", since(t.created))
         };
-        (t.attached, t.name.clone(), right, false)
+        let open = vec![("Attach", Launch::Tmux(t.name.clone()))];
+        (t.attached, t.name.clone(), right, false, open)
     });
     let containers = s.containers.iter().map(|c| {
         let live = c.state == "running";
@@ -246,13 +248,17 @@ fn running(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) ->
         } else {
             format!("{} · {}", c.image, c.state)
         };
-        (live, c.name.clone(), right, true)
+        let mut open = vec![("Logs", Launch::Logs(c.name.clone()))];
+        if live {
+            open.insert(0, ("Shell", Launch::Container(c.name.clone())));
+        }
+        (live, c.name.clone(), right, true, open)
     });
     let mut rows: Vec<_> = tmux.chain(containers).collect();
     rows.sort_by_key(|(live, ..)| !live);
     let total = rows.len();
     let (rows, more) = capped(List::Running, rows, expanded, cx);
-    let lines = rows.into_iter().map(|(live, name, right, code)| {
+    let lines = rows.into_iter().map(|(live, name, right, code, open)| {
         line()
             .child(dot(
                 if live {
@@ -265,9 +271,13 @@ fn running(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) ->
             .child(div().flex_1().min_w_0().truncate().child(name))
             .child(
                 label(right)
-                    .max_w(gpui::relative(0.6))
+                    .max_w(gpui::relative(0.45))
                     .truncate()
                     .when(code, |d| d.font_family(MONO)),
+            )
+            .children(
+                open.into_iter()
+                    .map(|(what, launch)| action(what, launch, cx)),
             )
     });
     list(
@@ -337,7 +347,8 @@ fn repos(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> D
                             } else {
                                 "clean".to_owned()
                             }),
-                    ),
+                    )
+                    .child(action("Open", Launch::Dir(r.path.clone()), cx)),
             )
             .child(label(format!("{branch} · {commit}")).truncate())
     });
@@ -417,10 +428,20 @@ fn ports(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> D
     )
 }
 
-/// The newest few events, told as the Timeline tells them.
+/// Whether the event is only a shell starting or ending, which says nothing about the work.
+fn only_a_shell(e: &TimelineEntry) -> bool {
+    e.data["cmdline"].as_str().is_some_and(|cmd| {
+        let name = cmd.rsplit('/').next().unwrap_or(cmd);
+        let name = name.trim_start_matches('-').trim_end();
+        matches!(name, "bash" | "sh" | "zsh" | "fish" | "dash" | "ksh")
+    })
+}
+
+/// The newest few events, told as the Timeline tells them, without the shells among them.
 fn activity(recent: &[TimelineEntry], cx: &mut Context<AppView>) -> Div {
     let rows: Vec<Div> = recent
         .iter()
+        .filter(|e| !only_a_shell(e))
         .take(6)
         .map(|e| {
             let r = describe(e);
@@ -532,6 +553,33 @@ fn list(
         .children(more)
 }
 
+/// A small button at the end of a row that opens a shell for it.
+fn action(
+    what: &'static str,
+    launch: Launch,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement + use<> {
+    let id = format!("{what}: {}", launch.title());
+    div()
+        .id(gpui::SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .h(px(22.))
+        .px(px(7.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .rounded(radius::S)
+        .cursor_pointer()
+        .text_size(text::META)
+        .text_color(rgb(palette().accent))
+        .bg(tint(palette().accent))
+        .hover(|s| s.bg(rgb(palette().hover)))
+        .child(what)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.launch(launch.clone(), window, cx);
+        }))
+}
+
 /// One row of a list.
 fn line() -> Div {
     div().h(px(30.)).flex().items_center().gap(space::S)
@@ -551,6 +599,21 @@ mod tests {
     use vmdesk_proto::Listener;
 
     use super::*;
+
+    #[test]
+    fn shells_alone_are_not_activity() {
+        let event = |cmdline: &str| TimelineEntry {
+            source: "ssh".into(),
+            seq: 1,
+            ts: Utc::now(),
+            kind: "process_exited".into(),
+            data: serde_json::json!({ "cmdline": cmdline }),
+        };
+        assert!(only_a_shell(&event("-bash")));
+        assert!(only_a_shell(&event("/usr/bin/zsh")));
+        assert!(!only_a_shell(&event("bash deploy.sh")));
+        assert!(!only_a_shell(&event("opencode")));
+    }
 
     #[test]
     fn a_port_is_one_line_that_says_who_can_reach_it() {

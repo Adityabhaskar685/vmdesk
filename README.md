@@ -86,7 +86,9 @@ The window has three parts:
   were doing there, or why it cannot be reached. Type to filter, use ↑/↓ to move, and press Esc
   to clear the filter. **+** adds a VM.
 - **The top bar** holds a tab per open machine (the selected one, and every machine whose
-  shells are running), the selected machine's views, **Search events** and the theme picker.
+  shells are running), the selected machine's views, **Go to**, **Search events** and the theme
+  picker. **Go to** (Ctrl+P) jumps to a machine, or straight into a tmux session, repo or
+  container on any of them: type part of the name and press Enter.
 - **The machine page** shows the VM's name and state, one line with its login, path, SSH result
   and agent, and the open view. Over shells it makes room: only what needs your attention shows.
 
@@ -100,7 +102,9 @@ needs to be running.
   **Add note** pins a note to the session. **System** follows with uptime, load, memory and the
   disks, fullest first. Below it, what runs there and the repos (uncommitted work first) sit beside
   the latest activity and the listening ports, then the processes. Long lists are cut short;
-  **Show all** opens one.
+  **Show all** opens one. You can act on what you see: **Resume** goes back into the tmux session
+  you were using (or opens a shell where you were), and rows have **Attach**, **Shell**, **Logs**
+  and **Open** buttons. Each types its command into a new shell, so you see what ran.
 - **Sessions** lists stretches of activity, newest first, with the repos and commands in each.
   Click a title to rename the session.
 - **Timeline** tells each event as a sentence under a day header, with its source (`agent`,
@@ -174,13 +178,16 @@ included. The choice is saved and used at the next start; `VMDESK_THEME` picks o
 run. Ghostty's themes are read only when the picker opens.
 
 The window lets the desktop show through. **Window opacity** in the picker sets how much, from 50%
-to 100% (solid); it starts at 85% and is saved too. On X11 this needs a compositing window manager.
+to 100% (solid); it starts at 95% and is saved too. A maximized or tiled window is always
+solid. On X11 this needs a compositing window manager.
 
 ### Keyboard shortcuts
 
 | Keys | Does |
 | --- | --- |
 | Ctrl+K | Search events |
+| Ctrl+P, or Ctrl+Shift+K in a shell | Go to a machine, tmux session, repo or container |
+| Ctrl+Shift+R | Resume what you were doing on the selected machine |
 | Ctrl+Shift+P | Theme picker |
 | Ctrl+Shift+B | Fold the machine list to a rail, or unfold it |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split the shell to the right / below |

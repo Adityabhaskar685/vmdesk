@@ -94,6 +94,7 @@ impl AppView {
             .flex()
             .items_center()
             .gap(space::S)
+            .child(Self::go_to_button(cx))
             .child(self.search_button(cx))
             .child(self.themes_button(cx));
         crate::chrome::top_bar(
@@ -177,6 +178,34 @@ impl AppView {
                             })),
                     )
             })
+    }
+
+    /// Opens "Go to", and shows its shortcut.
+    fn go_to_button(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("open-switcher")
+            .debug_selector(|| "open-switcher".to_owned())
+            .h(px(28.))
+            .px(space::S)
+            .flex()
+            .items_center()
+            .gap(space::S)
+            .rounded(radius::M)
+            .border_1()
+            .border_color(rgb(palette().border))
+            .cursor_pointer()
+            .text_size(text::META)
+            .text_color(rgb(palette().text_secondary))
+            .hover(|s| s.bg(rgb(palette().hover)))
+            .on_click(cx.listener(|this, _, window, cx| this.open_switcher(window, cx)))
+            .child("Go to…")
+            .child(
+                div()
+                    .ml(space::L)
+                    .text_size(text::SMALL)
+                    .text_color(rgb(palette().text_muted))
+                    .child("Ctrl P"),
+            )
     }
 
     fn search_button(&self, cx: &mut Context<Self>) -> impl IntoElement {

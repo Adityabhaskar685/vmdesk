@@ -330,7 +330,7 @@ const SETTINGS: &str = "settings.json";
 /// The least and most opaque the window can be, in percent.
 pub const OPACITY: std::ops::RangeInclusive<u8> = 50..=100;
 
-static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(85);
+static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(95);
 
 /// How opaque the window's background is, in percent.
 #[must_use]

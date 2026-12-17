@@ -22,7 +22,9 @@ use crate::kit::{
     Button, backdrop, button, callout, dot, focus_ring, icon_button, label, menu, menu_action,
     menu_disabled, menu_separator, pill, popover,
 };
+use crate::launch::Launch;
 use crate::search_view::{DEBOUNCE, Search, SearchState};
+use crate::switcher::{Switcher, Target};
 use crate::term_view::{ShellExited, TerminalView};
 use crate::theme::{
     CONTROL_HEIGHT, MONO, SANS, Tone, card_fill, palette, radius, space, text, tint, tone_color,
@@ -258,6 +260,8 @@ pub struct AppView {
     work: HashMap<VmId, String>,
     filter: String,
     selected: Option<VmId>,
+    /// "Go to", while it is open.
+    pub(crate) switcher: Option<Switcher>,
     /// The Overview's lists that show in full.
     expanded: HashSet<crate::overview::List>,
     /// This computer's shells are shown in place of a VM; `selected` is then `None`.
@@ -311,6 +315,7 @@ impl AppView {
             work: HashMap::new(),
             filter: String::new(),
             selected: None,
+            switcher: None,
             expanded: HashSet::new(),
             local: false,
             before_local: None,
@@ -545,6 +550,107 @@ impl AppView {
 
     /// Adds a shell to the Terminal tab and focuses it, opening the pane if needed.
     fn add_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_terminal_tab(None, window, cx);
+    }
+
+    /// Opens a shell for `launch` on the machine on show. A tmux session that is already open
+    /// in a tab is shown again, not attached a second time.
+    pub(crate) fn launch(&mut self, launch: Launch, window: &mut Window, cx: &mut Context<Self>) {
+        if launch.input().is_none() {
+            self.message = Some(("That name cannot be typed into a shell safely".into(), true));
+            cx.notify();
+            return;
+        }
+        self.tab = Tab::Terminal;
+        self.inline = None;
+        let open = matches!(launch, Launch::Tmux(_))
+            .then(|| self.terminal.as_ref())
+            .flatten()
+            .and_then(|pane| {
+                pane.tabs.iter().position(|tab| {
+                    tab.focused_leaf()
+                        .is_some_and(|leaf| leaf.view.read(cx).launch() == Some(&launch))
+                })
+            });
+        match open {
+            Some(index) => self.select_terminal_tab(index, window, cx),
+            None => self.open_terminal_tab(Some(launch), window, cx),
+        }
+    }
+
+    /// Back to what you were doing on the machine on show, when that is known.
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let work = self.detail.as_ref().and_then(|d| d.work.as_ref());
+        if let Some(launch) = work.and_then(Launch::resume) {
+            self.launch(launch, window, cx);
+        }
+    }
+
+    /// Opens "Go to", and reads what the machines' snapshots hold to add to it.
+    pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add.is_some() {
+            return;
+        }
+        self.menu_open = false;
+        let switcher = Switcher::new(&self.vms, cx);
+        let focus = switcher.field.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+        self.switcher = Some(switcher);
+        let job = self
+            .backend
+            .snapshots(self.vms.iter().map(|v| v.id).collect());
+        cx.spawn(async move |this, cx| {
+            let found = job.await;
+            this.update(cx, |this, cx| {
+                let Some(switcher) = this.switcher.as_mut() else {
+                    return;
+                };
+                match found {
+                    Ok(snapshots) => {
+                        let query = switcher.field.read(cx).text().to_owned();
+                        switcher.found(&this.vms, &snapshots, &query);
+                    }
+                    Err(e) => tracing::warn!(error = %e, "reading snapshots for Go to"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        let shell = (self.tab == Tab::Terminal)
+            .then(|| self.terminal.as_ref()?.active_view())
+            .flatten()
+            .map(|view| view.read(cx).focus_handle().clone());
+        window.focus(shell.as_ref().unwrap_or(&self.focus), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn go_to(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        self.switcher = None;
+        self.search = None;
+        self.themes = None;
+        let Some(vm) = target.vm else {
+            self.select_local(window, cx);
+            return;
+        };
+        self.select(vm, cx);
+        match target.launch {
+            Some(launch) => self.launch(launch, window, cx),
+            None => self.close_switcher(window, cx),
+        }
+    }
+
+    fn open_terminal_tab(
+        &mut self,
+        launch: Option<Launch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(place) = self.place() else {
             return;
         };
@@ -556,15 +662,23 @@ impl AppView {
             self.terminal = None;
         }
         let backend = self.backend.clone();
-        let view = cx.new(|cx| TerminalView::new(backend, place, cx));
+        let title = launch.as_ref().map(Launch::title);
+        let view = cx.new(|cx| TerminalView::new(backend, place, launch, cx));
         let focus = view.read(cx).focus_handle().clone();
         let pane = self
             .terminal
             .get_or_insert_with(|| TerminalPane::new(place));
-        let tab_title: SharedString = format!("Terminal {}", pane.next_tab).into();
-        pane.next_tab += 1;
-        let shell_title: SharedString = format!("Shell {}", pane.next_shell).into();
-        pane.next_shell += 1;
+        let (tab_title, shell_title): (SharedString, SharedString) = if let Some(title) = title {
+            (title.clone().into(), title.into())
+        } else {
+            let titles = (
+                format!("Terminal {}", pane.next_tab).into(),
+                format!("Shell {}", pane.next_shell).into(),
+            );
+            pane.next_tab += 1;
+            pane.next_shell += 1;
+            titles
+        };
         let leaf_id = pane.next_leaf;
         pane.next_leaf += 1;
         pane.tabs.push(TerminalTab {
@@ -754,7 +868,7 @@ impl AppView {
         }
         let place = pane.place;
         let backend = self.backend.clone();
-        let view = cx.new(|cx| TerminalView::new(backend, place, cx));
+        let view = cx.new(|cx| TerminalView::new(backend, place, None, cx));
         let focus = view.read(cx).focus_handle().clone();
         let Some(pane) = self.terminal.as_mut() else {
             return;
@@ -1028,6 +1142,8 @@ impl AppView {
         match key {
             "b" => self.toggle_machines(cx),
             "l" => self.select_local(window, cx),
+            "k" => self.open_switcher(window, cx),
+            "r" if !terminal => self.resume(window, cx),
             "i" if terminal && !self.local => {
                 self.show_inspector = !self.show_inspector;
                 cx.notify();
@@ -1052,6 +1168,20 @@ impl AppView {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
+        if let Some(switcher) = self.switcher.as_mut() {
+            match ks.key.as_str() {
+                "up" | "down" => switcher.step(ks.key == "up"),
+                "enter" => {
+                    if let Some(target) = switcher.matches.get(switcher.at).cloned() {
+                        self.go_to(target, window, cx);
+                    }
+                }
+                "escape" => self.close_switcher(window, cx),
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
         if let Some(form) = &self.add {
             match ks.key.as_str() {
                 "tab" => form.tab(ks.modifiers.shift, window, cx),
@@ -1074,6 +1204,10 @@ impl AppView {
         }
         if ks.modifiers.control && ks.key == "k" {
             self.open_search(window, cx);
+            return;
+        }
+        if ks.modifiers.control && ks.key == "p" {
+            self.open_switcher(window, cx);
             return;
         }
         // A field that lost focus stays open with its text; the keys go back to the list.
@@ -2883,6 +3017,11 @@ impl Render for AppView {
             .text_size(text::BODY)
             .child(self.top_bar(window, cx))
             .child(workspace)
+            .children(
+                self.switcher
+                    .as_ref()
+                    .map(|s| crate::switcher::render(s, cx)),
+            )
             .when(self.menu_open, |d| {
                 d.child(backdrop(
                     "menu-backdrop",

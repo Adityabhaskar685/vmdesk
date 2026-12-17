@@ -222,6 +222,23 @@ impl Backend {
         })
     }
 
+    /// The latest snapshot of every machine in `vms` that has one.
+    pub fn snapshots(
+        &self,
+        vms: Vec<VmId>,
+    ) -> impl Future<Output = anyhow::Result<HashMap<VmId, Snapshot>>> + use<> {
+        let db = self.db.clone();
+        self.run(async move {
+            let mut found = HashMap::new();
+            for vm in vms {
+                if let Some(snapshot) = db.latest_snapshot(vm).await? {
+                    found.insert(vm, snapshot);
+                }
+            }
+            Ok(found)
+        })
+    }
+
     /// Adds a note to `vm`'s latest work session, as `vmdesk note` does, or to none when
     /// the VM has no session yet.
     pub fn add_note(

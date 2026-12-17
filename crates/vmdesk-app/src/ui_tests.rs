@@ -1698,3 +1698,95 @@ fn a_long_overview_list_is_cut_short_until_asked_for(cx: &mut TestAppContext) {
     click(cx, "show-running");
     assert_eq!(height(cx), short);
 }
+
+#[gpui::test]
+fn a_shell_opened_for_a_directory_starts_in_it(cx: &mut TestAppContext) {
+    use crate::launch::Launch;
+    let env = env();
+    cx.executor().allow_parking();
+    let dir = env.backend.data_dir.join("it's a repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("marker-file"), "").unwrap();
+    let backend = env.backend.clone();
+    let (view, cx) = cx.add_window_view(|_, cx| AppView::new(backend, None, cx));
+    settle(cx);
+    click(cx, "local-terminal");
+    wait(cx, &view, "a local shell", |v| {
+        active_leaf_ids(v).len() == 1
+    });
+    view.update_in(cx, |v, window, cx| {
+        v.launch(Launch::Dir(dir.to_str().unwrap().into()), window, cx);
+    });
+    let shell = view.read_with(cx, |v, _| {
+        let pane = v.terminal.as_ref().unwrap();
+        assert_eq!(pane.tabs[pane.active].title.as_ref(), "it's a repo");
+        shell_view(v, active_leaf_ids(v)[0])
+    });
+    shell.read_with(cx, |s, _| s.send(b"ls\r".to_vec()));
+    let start = Instant::now();
+    while !shell.read_with(cx, |s, _| s.text().contains("marker-file")) {
+        assert!(start.elapsed() < Duration::from_secs(20), "no listing");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[gpui::test]
+fn go_to_finds_a_tmux_session_and_attaches_once(cx: &mut TestAppContext) {
+    use crate::launch::Launch;
+    let env = env();
+    let lab = seed_vm(&env, AgentState::Unknown, None);
+    let snapshot = vmdesk_proto::Snapshot {
+        taken_at: Some(chrono::Utc::now()),
+        tmux: vec![vmdesk_proto::TmuxSession {
+            name: "nightly".into(),
+            windows: 1,
+            attached: false,
+            created: 0,
+            pane_cwd: None,
+            pane_command: None,
+        }],
+        ..vmdesk_proto::Snapshot::default()
+    };
+    env.rt
+        .block_on(env.backend.db.record_snapshot(lab, "ssh", &snapshot, &[]))
+        .unwrap();
+    let (view, cx) = open_lab(cx, &env);
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+
+    cx.simulate_keystrokes("ctrl-p");
+    wait(cx, &view, "the snapshots", |v| {
+        v.switcher
+            .as_ref()
+            .is_some_and(|s| s.matches.iter().any(|t| t.launch.is_some()))
+    });
+    let panel = cx.debug_bounds("switcher").expect("the panel");
+    let window = cx.update(|window, _| window.viewport_size());
+    assert!(
+        panel.top() > px(0.) && panel.bottom() < window.height,
+        "the panel is inside the window: {panel:?}"
+    );
+    cx.simulate_keystrokes("n i g h enter");
+    let attached = |v: &AppView, cx: &gpui::App| {
+        let shell = shell_view(v, active_leaf_ids(v)[0]);
+        shell.read(cx).launch().cloned()
+    };
+    view.read_with(cx, |v, cx| {
+        assert!(v.switcher.is_none());
+        assert_eq!(v.tab, Tab::Terminal);
+        assert_eq!(attached(v, cx), Some(Launch::Tmux("nightly".into())));
+    });
+
+    // Asked for again from the Overview, the open tab is shown.
+    click(cx, "tab-overview");
+    click(cx, "Attach: nightly");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.tab, Tab::Terminal);
+        assert_eq!(v.terminal.as_ref().unwrap().tabs.len(), 1);
+    });
+
+    cx.simulate_keystrokes("ctrl-shift-k");
+    assert!(shown(cx, "switcher"), "also from inside a shell");
+    cx.simulate_keystrokes("escape");
+    assert!(!shown(cx, "switcher"));
+}

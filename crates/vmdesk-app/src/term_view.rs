@@ -43,6 +43,7 @@ use vmdesk_terminal::{
 };
 
 use crate::backend::{Backend, Place};
+use crate::launch::Launch;
 use crate::term_keys;
 use crate::term_session::{Ended, SharedTerm, TermEvent, TerminalSession};
 use crate::theme::{self, MONO, palette};
@@ -85,6 +86,8 @@ const FONT_FALLBACKS: &[&str] = &[
 pub struct TerminalView {
     backend: Backend,
     place: Place,
+    /// What the shell was opened for, done again on reconnecting.
+    launch: Option<Launch>,
     font: Font,
     session: TerminalSession,
     term: SharedTerm,
@@ -130,12 +133,18 @@ struct CellMetrics {
 }
 
 impl TerminalView {
-    pub fn new(backend: Backend, place: Place, cx: &mut Context<Self>) -> Self {
-        let (term, session) = start_session(&backend, place);
+    pub fn new(
+        backend: Backend,
+        place: Place,
+        launch: Option<Launch>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (term, session) = start_session(&backend, place, launch.as_ref());
         let events = watch(&session, cx);
         Self {
             backend,
             place,
+            launch,
             font: terminal_font(cx),
             session,
             term,
@@ -173,13 +182,22 @@ impl TerminalView {
         self.closed.is_some()
     }
 
+    pub fn launch(&self) -> Option<&Launch> {
+        self.launch.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> String {
+        self.term().plain_text()
+    }
+
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
     }
 
     /// The connection dropped: open a fresh pty and terminal, keeping the tab in place.
     fn reconnect(&mut self, cx: &mut Context<Self>) {
-        let (term, session) = start_session(&self.backend, self.place);
+        let (term, session) = start_session(&self.backend, self.place, self.launch.as_ref());
         self.term = term;
         self.session = session;
         self._events = watch(&self.session, cx);
@@ -636,11 +654,19 @@ impl TerminalView {
 }
 
 /// Builds a terminal with the app's colours and starts connecting it.
-fn start_session(backend: &Backend, place: Place) -> (SharedTerm, TerminalSession) {
+fn start_session(
+    backend: &Backend,
+    place: Place,
+    launch: Option<&Launch>,
+) -> (SharedTerm, TerminalSession) {
     let mut terminal = Terminal::new(80, 24).expect("creating a terminal");
     PanelTheme::app().apply(&mut terminal);
     let term: SharedTerm = std::sync::Arc::new(Mutex::new(terminal));
     let session = TerminalSession::start(backend, place, &term);
+    // Waits in the queue until the shell is open.
+    if let Some(input) = launch.and_then(Launch::input) {
+        session.send(input);
+    }
     (term, session)
 }
 
