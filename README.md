@@ -26,7 +26,7 @@ Screenshots use a database of fictional VMs (see [Make demo data](#make-demo-dat
 
 ## Install
 
-You need stable Rust (edition 2024, tested with 1.97) and Linux with a Vulkan GPU driver. macOS
+You need stable Rust (edition 2024, 1.100 or newer) and Linux with a Vulkan GPU driver. macOS
 should work for the CLI but is untested.
 
 1. Install the system libraries the app builds against (Debian or Ubuntu):
@@ -69,8 +69,8 @@ cp target/x86_64-unknown-linux-musl/agent/vmdesk-agent target/release/vmdesk-age
 ```
 
 Build the app and the CLI together: the app runs `vmdesk proxy` and `vmdesk askpass`, and
-uploads the agent, from its own directory. The first build takes several minutes, because GPUI
-comes from Zed's `v1.24.2` release tag.
+uploads the agent, from its own directory. The first build takes several minutes, most
+of it GPUI and its dependencies.
 
 ## Use the desktop app
 
@@ -326,8 +326,8 @@ cargo fmt --all
 Plain `cargo build` and `cargo test` cover only `vmdesk-daemon`, the default member. The app's
 tests drive a real window headlessly through GPUI's test platform on an in-memory database.
 
-GPUI is pinned to a Zed release tag in the workspace `Cargo.toml`. Bump it deliberately, because
-GPUI's API changes between releases. Add a new numbered file under `migrations/` rather than
+GPUI is pinned to an exact crates.io release in the workspace `Cargo.toml`. Bump it deliberately,
+because GPUI's API changes between releases. Add a new numbered file under `migrations/` rather than
 editing an applied one: a changed migration makes existing databases fail with a checksum error.
 
 ### Make demo data

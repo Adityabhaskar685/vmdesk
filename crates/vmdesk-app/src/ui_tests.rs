@@ -875,11 +875,12 @@ fn seed_history(env: &Env) -> VmId {
 /// Scrolls the detail body all the way up with the mouse wheel.
 fn wheel_to_top(cx: &mut VisualTestContext) {
     let body = cx.debug_bounds("detail-body").expect("the detail body");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: body.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(100_000.))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
     });
     cx.run_until_parked();
 }

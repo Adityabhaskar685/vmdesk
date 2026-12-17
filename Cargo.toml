@@ -18,7 +18,6 @@ default-members = ["crates/vmdesk-daemon"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-authors = ["Aditya Bhaskar"]
 
 [workspace.dependencies]
 # internal crates
@@ -34,7 +33,6 @@ vmdesk-terminal    = { path = "crates/vmdesk-terminal" }
 
 # async / runtime
 tokio       = "1"    # features chosen per crates
-tokio-util  = { version = "0.7", features = ["codec", "io"]}
 futures     = "0.3"
 async-trait = "0.1"
 async-channel = "2"
@@ -60,11 +58,10 @@ zstd = "0.13"
 
 # ssh 
 russh      = "0.64"
-russh-sftp = "3"
 
-# desktop app: pinned to a stable Zed release
-gpui          = { git = "https://github.com/zed-industries/zed", tag = "v1.24.2" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.24.2" }
+# desktop app: pinned exactly, because GPUI breaks its API between releases. Bump both together
+gpui          = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+gpui_platform = { version = "=0.3.0", default-features = false }
 
 
 # networking / platform

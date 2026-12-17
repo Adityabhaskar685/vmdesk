@@ -7,9 +7,7 @@ edition.workspace = true
 [dependencies]
 vmdesk-core.workspace = true
 russh.workspace = true
-russh-sftp.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "sync"] }
-tokio-util.workspace = true
 futures.workspace = true
 async-trait.workspace = true
 bytes.workspace = true

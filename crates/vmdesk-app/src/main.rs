@@ -96,14 +96,17 @@ fn main() -> anyhow::Result<()> {
                 view
             },
         );
-        if let Err(e) = opened {
-            tracing::error!(
-                error = %e,
-                "cannot open window; if this machine has no hardware Vulkan driver, run with {}=1",
-                gpu::OPT_OUT
-            );
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                tracing::error!(
+                    error = %e,
+                    "cannot open window; if this machine has no hardware Vulkan driver, run with {}=1",
+                    gpu::OPT_OUT
+                );
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
     drop(rt);
