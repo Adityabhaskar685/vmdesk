@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use chrono::{Local, Utc};
 use gpui::{
     AnyElement, AppContext, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    ScrollHandle, SharedString, Window, div, point, prelude::*, px, rgb,
+    ScrollHandle, SharedString, StyleRefinement, Window, div, point, prelude::*, px, rgb,
 };
 use vmdesk_core::human::ago;
 use vmdesk_core::{AgentState, Headline, Hop, SshState, Vm, VmId, VmStatus};
@@ -2072,7 +2072,15 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(div().flex_1().min_w_0().min_h_0().child(leaf.view.clone())),
+                    // Cached: a shell that has not changed reuses its last frame when another
+                    // shell, or the window around it, draws again.
+                    .child(
+                        div().flex_1().min_w_0().min_h_0().child(
+                            leaf.view
+                                .clone()
+                                .cached(StyleRefinement::default().size_full()),
+                        ),
+                    ),
             )
             .into_any_element()
     }

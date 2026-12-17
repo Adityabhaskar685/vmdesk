@@ -1464,3 +1464,48 @@ fn the_machine_list_hides_and_shows(cx: &mut TestAppContext) {
     wait(cx, &view, "the list to come back", |v| v.show_machines);
     assert!(shown(cx, "add-vm"), "the shortcut brings it back");
 }
+
+#[gpui::test]
+fn a_shell_that_has_not_changed_is_not_drawn_again(cx: &mut TestAppContext) {
+    let env = env();
+    seed_vm(&env, AgentState::Unknown, None);
+    let (view, cx) = open_lab(cx, &env);
+    view.update_in(cx, |v, window, cx| {
+        v.select_tab(Tab::Terminal, window, cx);
+        let leaf = v.focused_terminal_leaf().expect("a shell");
+        v.split_terminal_at(leaf, SplitDir::Row, window, cx);
+    });
+    settle(cx);
+    let (quiet, busy) = view.read_with(cx, |v, _| {
+        let ids = active_leaf_ids(v);
+        (shell_view(v, ids[0]), shell_view(v, ids[1]))
+    });
+    // Port 1 refuses, so both connections end and the shells go quiet.
+    let start = Instant::now();
+    while [&quiet, &busy]
+        .iter()
+        .any(|shell| shell.read_with(cx, |s, _| !s.is_closed()))
+    {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "still connecting"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+    settle(cx);
+    let count = |cx: &mut VisualTestContext, shell: &Entity<TerminalView>| {
+        shell.read_with(cx, |s, _| s.renders)
+    };
+
+    let before = (count(cx, &quiet), count(cx, &busy));
+    busy.update(cx, |_, cx| cx.notify());
+    settle(cx);
+    assert!(count(cx, &busy) > before.1, "the changed shell is drawn");
+    assert_eq!(count(cx, &quiet), before.0, "the other one is not");
+
+    // A new size has to reach it all the same.
+    cx.simulate_resize(gpui::size(px(900.), px(500.)));
+    settle(cx);
+    assert!(count(cx, &quiet) > before.0, "a resized shell is drawn");
+}

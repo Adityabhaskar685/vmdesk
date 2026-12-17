@@ -118,6 +118,9 @@ pub struct TerminalView {
     reported_focus: Option<bool>,
     theme_cache: RefCell<Option<(u64, Rc<PanelTheme>)>>,
     focus_handle: FocusHandle,
+    /// How many times the view has been drawn.
+    #[cfg(test)]
+    pub(crate) renders: usize,
     _events: Task<()>,
 }
 
@@ -155,8 +158,15 @@ impl TerminalView {
             reported_focus: None,
             theme_cache: RefCell::new(None),
             focus_handle: cx.focus_handle(),
+            #[cfg(test)]
+            renders: 0,
             _events: events,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.is_some()
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -595,8 +605,11 @@ impl TerminalView {
         }
     }
 
-    /// Ask for the size that fills `bounds` when it differs from the last request.
-    fn request_size(&mut self, bounds: Bounds<Pixels>, cell: CellMetrics) {
+    /// Ask for the size that fills `bounds` when it differs from the last request. Returns
+    /// whether the frame being drawn is already out of date, because the grid or the
+    /// scrollbar's track changed size after it was captured.
+    fn request_size(&mut self, bounds: Bounds<Pixels>, cell: CellMetrics) -> bool {
+        let track_changed = self.track_height != Some(bounds.size.height);
         self.origin = Some(bounds.origin);
         self.track_height = Some(bounds.size.height);
         self.grid_size = Some(point(bounds.size.width, bounds.size.height));
@@ -604,7 +617,7 @@ impl TerminalView {
         let cols = ((width / cell.width).floor() as u16).max(2);
         let rows = ((bounds.size.height / cell.height).floor() as u16).max(1);
         if self.requested == Some((cols, rows)) {
-            return;
+            return track_changed;
         }
         self.requested = Some((cols, rows));
         let cell_width = f32::from(cell.width).round().max(1.0) as u16;
@@ -614,6 +627,7 @@ impl TerminalView {
         // Cached rows describe the old grid.
         self.render_state.invalidate();
         self.session.resize(cols, rows, cell_width, cell_height);
+        true
     }
 }
 
@@ -815,6 +829,10 @@ impl EventEmitter<ShellExited> for TerminalView {}
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let font = self.font.clone();
         let font_size = font_size();
         let cell = {
@@ -887,8 +905,14 @@ impl Render for TerminalView {
             .bg(background)
             .child(
                 canvas(
-                    move |bounds, _window, cx| {
-                        entity.update(cx, |this, _| this.request_size(bounds, cell));
+                    move |bounds, window, cx| {
+                        let stale = entity.update(cx, |this, _| this.request_size(bounds, cell));
+                        // The view is cached, so nothing else would draw the new size.
+                        if stale {
+                            window.on_next_frame(move |_, cx| {
+                                entity.update(cx, |_, cx| cx.notify());
+                            });
+                        }
                     },
                     move |bounds, (), window, cx| {
                         frame.paint(bounds, cell, font, font_size, window, cx);
