@@ -97,8 +97,10 @@ needs to be running.
 
 - **Overview** starts with **You were working on**: the command or tmux session you were using,
   its repo and branch with uncommitted changes, and since when, under your newest note.
-  **Add note** pins a note to the session. Tiles for uptime, load, memory and each disk follow,
-  then what runs there beside the latest activity, then the listening ports, repos and processes.
+  **Add note** pins a note to the session. **System** follows with uptime, load, memory and the
+  disks, fullest first. Below it, what runs there and the repos (uncommitted work first) sit beside
+  the latest activity and the listening ports, then the processes. Long lists are cut short;
+  **Show all** opens one.
 - **Sessions** lists stretches of activity, newest first, with the repos and commands in each.
   Click a title to rename the session.
 - **Timeline** tells each event as a sentence under a day header, with its source (`agent`,

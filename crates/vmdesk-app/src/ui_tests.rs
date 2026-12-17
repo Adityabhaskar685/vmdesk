@@ -1659,3 +1659,42 @@ fn the_window_opacity_is_changed_and_saved_from_the_theme_picker(cx: &mut TestAp
     assert_eq!(opacity(), 50, "never so clear that it cannot be read");
     set_opacity(before);
 }
+
+#[gpui::test]
+fn a_long_overview_list_is_cut_short_until_asked_for(cx: &mut TestAppContext) {
+    use crate::overview::List;
+    let env = env();
+    let lab = seed_vm(&env, AgentState::Unknown, None);
+    let snapshot = vmdesk_proto::Snapshot {
+        taken_at: Some(chrono::Utc::now()),
+        tmux: (0..9)
+            .map(|n| vmdesk_proto::TmuxSession {
+                name: format!("session-{n}"),
+                windows: 1,
+                attached: false,
+                created: 0,
+                pane_cwd: None,
+                pane_command: None,
+            })
+            .collect(),
+        ..vmdesk_proto::Snapshot::default()
+    };
+    env.rt
+        .block_on(env.backend.db.record_snapshot(lab, "ssh", &snapshot, &[]))
+        .unwrap();
+    let (view, cx) = open_lab(cx, &env);
+    let height = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("overview: Running")
+            .expect("the Running card")
+            .size
+            .height
+    };
+
+    let short = height(cx);
+    assert!(!shown(cx, "show-ports"), "nothing more to show there");
+    click(cx, "show-running");
+    assert!(height(cx) > short, "three more rows");
+    view.update(cx, |v, _| assert!(v.expanded.contains(&List::Running)));
+    click(cx, "show-running");
+    assert_eq!(height(cx), short);
+}

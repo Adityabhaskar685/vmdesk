@@ -13,7 +13,7 @@ use vmdesk_db::{Line, Note, NoteId, SessionId, Span, WorkSession, code, plain, t
 use crate::field::TextField;
 use crate::icon::{Icon, icon};
 use crate::kit::{Button, button, card, label, pill};
-use crate::theme::{MONO, Tone, palette, radius, space, text};
+use crate::theme::{MONO, Tone, card_fill, palette, radius, space, text};
 use crate::timeline_view::day_header;
 use crate::ui::AppView;
 
@@ -457,10 +457,10 @@ pub fn card_view(
         .flex_col()
         .p(space::XL)
         .gap(space::M)
-        .rounded(px(14.))
+        .rounded(radius::L)
         .border_1()
         .border_color(rgb(palette().border_strong))
-        .bg(rgb(palette().elevated))
+        .bg(card_fill(palette().elevated))
         .child(
             div()
                 .h(px(24.))

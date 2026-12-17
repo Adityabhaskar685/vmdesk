@@ -1,35 +1,91 @@
 //! The Overview tab, below the current-work card: the VM's last snapshot as a dashboard.
 
+use std::collections::{BTreeMap, HashSet};
+
 use chrono::Utc;
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px, rgb};
 use vmdesk_core::human::{ago, duration};
 use vmdesk_db::TimelineEntry;
-use vmdesk_proto::Snapshot;
+use vmdesk_proto::{Disk, RepoInfo, Snapshot};
 
-use crate::kit::{Col, card, col, count_badge, dot, label, mono, table};
-use crate::theme::{MONO, card_fill, palette, radius, space, text};
+use crate::kit::{card, col, count_badge, dot, label, mono, table};
+use crate::theme::{MONO, palette, space, text};
 use crate::timeline_view::{describe, marker, sentence, time_cell};
 use crate::ui::{AppView, Tab};
 
-/// The Overview below the current-work card: the system as tiles, what runs and what
-/// happened side by side, then the full tables.
-pub fn render(s: &Snapshot, recent: &[TimelineEntry], cx: &mut Context<AppView>) -> Div {
+/// A list that starts cut short, with a button to show all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum List {
+    Disks,
+    Running,
+    Repos,
+    Ports,
+    Processes,
+}
+
+impl List {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Disks => "show-disks",
+            Self::Running => "show-running",
+            Self::Repos => "show-repos",
+            Self::Ports => "show-ports",
+            Self::Processes => "show-processes",
+        }
+    }
+
+    /// How many rows show before the rest is asked for.
+    fn limit(self) -> usize {
+        match self {
+            Self::Disks => 3,
+            Self::Running | Self::Ports => 6,
+            Self::Repos => 5,
+            Self::Processes => 8,
+        }
+    }
+}
+
+/// The Overview below the current-work card: the system's figures, then what runs and the
+/// repositories beside what happened and the ports, then the processes. `expanded` lists
+/// show in full.
+pub fn render(
+    s: &Snapshot,
+    recent: &[TimelineEntry],
+    expanded: &HashSet<List>,
+    cx: &mut Context<AppView>,
+) -> Div {
+    // Two separate columns, so a long list on one side leaves no hole on the other.
+    let column = || {
+        div()
+            .flex_1()
+            .min_w(px(320.))
+            .flex()
+            .flex_col()
+            .gap(space::L)
+    };
     div()
         .flex()
         .flex_col()
         .gap(space::L)
-        .child(system(s))
+        .child(system(s, expanded, cx))
         .child(
             div()
                 .flex()
                 .flex_wrap()
+                .items_start()
                 .gap(space::L)
-                .child(div().flex_1().min_w(px(320.)).child(running(s)))
-                .child(div().flex_1().min_w(px(320.)).child(activity(recent, cx))),
+                .child(
+                    column()
+                        .child(running(s, expanded, cx))
+                        .child(repos(s, expanded, cx)),
+                )
+                .child(
+                    column()
+                        .child(activity(recent, cx))
+                        .child(ports(s, expanded, cx)),
+                ),
         )
-        .child(ports_card(s))
-        .child(repos_card(s))
-        .child(processes_card(s))
+        .child(processes(s, expanded, cx))
         .when(!s.unavailable.is_empty(), |d| {
             d.child(label(format!(
                 "Not collected: {}",
@@ -38,204 +94,118 @@ pub fn render(s: &Snapshot, recent: &[TimelineEntry], cx: &mut Context<AppView>)
         })
 }
 
-/// The host line over one tile per figure: uptime, load, memory and each disk.
-fn system(s: &Snapshot) -> Div {
+/// Cuts `rows` to the list's limit unless it is expanded. With it, the button that shows
+/// the rest, when there is any.
+fn capped<T>(
+    list: List,
+    mut rows: Vec<T>,
+    expanded: &HashSet<List>,
+    cx: &mut Context<AppView>,
+) -> (Vec<T>, Option<AnyElement>) {
+    let total = rows.len();
+    if total <= list.limit() {
+        return (rows, None);
+    }
+    let all = expanded.contains(&list);
+    if !all {
+        rows.truncate(list.limit());
+    }
+    let button = div()
+        .id(list.id())
+        .debug_selector(move || list.id().to_owned())
+        .pt(space::XS)
+        .cursor_pointer()
+        .text_size(text::META)
+        .text_color(rgb(palette().accent))
+        .hover(|s| s.text_color(rgb(palette().accent_hover)))
+        .child(if all {
+            "Show fewer".to_owned()
+        } else {
+            format!("Show all {total}")
+        })
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_list(list, cx)));
+    (rows, Some(button.into_any_element()))
+}
+
+/// How full a disk is, 0 to 1.
+fn share(used: u64, total: u64) -> f32 {
+    if total == 0 {
+        return 0.;
+    }
+    #[allow(clippy::cast_precision_loss)] // a bar's width needs no precision
+    let share = used as f32 / total as f32;
+    share.clamp(0., 1.)
+}
+
+/// The host in one line, over its figures: uptime, load, memory and the disks, fullest first.
+fn system(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> Div {
     let sys = &s.system;
-    let taken = s
-        .taken_at
-        .map(|t| format!("snapshot {} ago", ago((Utc::now() - t).num_seconds())));
-    let mut tiles = vec![
-        stat(
+    let mut disks: Vec<&Disk> = sys.disks.iter().collect();
+    disks.sort_by(|a, b| share(b.used_kb, b.total_kb).total_cmp(&share(a.used_kb, a.total_kb)));
+    let (disks, more) = capped(List::Disks, disks, expanded, cx);
+    let figures = [
+        figure(
             "Uptime",
             duration(i64::try_from(sys.uptime_secs).unwrap_or(0)),
             None,
         ),
-        stat(
+        figure(
             &format!("Load · {} CPUs", sys.cpus),
             format!("{:.2}", sys.load[0]),
             None,
         ),
-        stat(
+        figure(
             "Memory",
             format!("{} / {}", gb(sys.mem_used_kb), gb(sys.mem_total_kb)),
-            Some((sys.mem_used_kb, sys.mem_total_kb)),
+            Some(share(sys.mem_used_kb, sys.mem_total_kb)),
         ),
-    ];
-    tiles.extend(sys.disks.iter().map(|d| {
-        stat(
+    ]
+    .into_iter()
+    .chain(disks.into_iter().map(|d| {
+        figure(
             &format!("Disk {}", d.mount),
             format!("{} / {}", gb(d.used_kb), gb(d.total_kb)),
-            Some((d.used_kb, d.total_kb)),
+            Some(share(d.used_kb, d.total_kb)),
         )
     }));
-    div()
-        .flex()
-        .flex_col()
-        .gap(space::S)
-        .child(label(
-            [
-                Some(sys.hostname.clone()),
-                Some(sys.os.clone()),
-                Some(format!("kernel {}", sys.kernel)),
-                taken,
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · "),
-        ))
-        .child(div().flex().flex_wrap().gap(space::M).children(tiles))
-}
-
-/// Tmux sessions and containers, one line each.
-fn running(s: &Snapshot) -> Div {
-    let line = |live: bool, name: String, right: String, code: bool| {
-        div()
-            .h(px(30.))
-            .flex()
-            .items_center()
-            .gap(space::S)
-            .child(dot(
-                if live {
-                    palette().green
-                } else {
-                    palette().text_muted
-                },
-                7.,
-            ))
-            .child(div().flex_1().min_w_0().truncate().child(name))
-            .child(
-                div()
-                    .text_size(text::META)
-                    .text_color(rgb(palette().text_muted))
-                    .when(code, |d| d.font_family(MONO))
-                    .child(right),
-            )
-    };
-    let tmux = s.tmux.iter().map(|t| {
-        let right = if t.attached {
-            "tmux · attached".to_owned()
-        } else {
-            format!("tmux · {}", since(t.created))
-        };
-        line(t.attached, t.name.clone(), right, false)
-    });
-    let containers = s
-        .containers
-        .iter()
-        .map(|c| line(c.state == "running", c.name.clone(), c.image.clone(), true));
-    let rows: Vec<Div> = tmux.chain(containers).collect();
-    panel(
-        "Running",
-        format!("{} tmux · {} containers", s.tmux.len(), s.containers.len()),
-    )
-    .child(if rows.is_empty() {
-        label("No tmux sessions or containers.")
-    } else {
-        div().flex().flex_col().children(rows)
-    })
-}
-
-/// The newest few events, told as the Timeline tells them.
-fn activity(recent: &[TimelineEntry], cx: &mut Context<AppView>) -> Div {
-    let rows: Vec<Div> = recent
-        .iter()
-        .take(6)
-        .map(|e| {
-            let r = describe(e);
-            div()
-                .min_h(px(30.))
-                .flex()
-                .items_center()
-                .gap(space::S)
-                .child(time_cell(&r))
-                .child(marker(&r))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(sentence(&r)),
-                )
-        })
-        .collect();
-    panel("Latest activity", String::new())
+    let host = format!("{} · {} · kernel {}", sys.hostname, sys.os, sys.kernel);
+    panel("System")
+        .child(
+            heading("System", None)
+                .child(div().flex_1().min_w_0().truncate().child(label(host)))
+                .children(
+                    s.taken_at
+                        .map(|t| label(format!("{} ago", ago((Utc::now() - t).num_seconds())))),
+                ),
+        )
         .child(
             div()
-                .absolute()
-                .top(space::L)
-                .right(space::L)
-                .id("overview-timeline")
-                .cursor_pointer()
-                .text_size(text::META)
-                .text_color(rgb(palette().accent))
-                .hover(|s| s.text_color(rgb(palette().accent_hover)))
-                .child("Timeline")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.select_tab(Tab::Timeline, window, cx);
-                })),
+                .flex()
+                .flex_wrap()
+                .gap_x(space::XL)
+                .gap_y(space::M)
+                .children(figures),
         )
-        .child(if rows.is_empty() {
-            label("Nothing recorded yet.")
-        } else {
-            div().flex().flex_col().children(rows)
-        })
+        .children(more)
 }
 
-/// A titled box for one of the side-by-side lists.
-fn panel(title: &'static str, meta: String) -> Div {
-    card().relative().p(space::L).gap(space::S).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(space::S)
-            .child(
-                div()
-                    .text_size(text::SECTION)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(label(meta)),
-    )
-}
-
-fn since(unix: i64) -> String {
-    format!("{} ago", ago(Utc::now().timestamp() - unix))
-}
-
-fn gb(kb: u64) -> String {
-    const GIB: u64 = 1_048_576;
-    format!("{}.{}G", kb / GIB, kb % GIB * 10 / GIB)
-}
-
-/// One figure as a tile, with a usage bar when `used` is a share of a whole.
-fn stat(caption: &str, value: String, used: Option<(u64, u64)>) -> Div {
+/// One figure, with a usage bar when it is a share of a whole.
+fn figure(caption: &str, value: String, share: Option<f32>) -> Div {
     div()
         .flex_1()
-        .min_w(px(168.))
-        .p(space::L)
+        .min_w(px(130.))
         .flex()
         .flex_col()
-        .gap(space::XS)
-        .rounded(radius::L)
-        .border_1()
-        .border_color(rgb(palette().border))
-        .bg(card_fill(palette().surface))
-        .child(label(caption.to_owned()))
+        .gap(px(2.))
+        .child(label(caption.to_owned()).truncate())
         .child(
             div()
-                .text_size(px(18.))
+                .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .child(value),
         )
-        .when_some(used, |d, (used, total)| {
-            #[allow(clippy::cast_precision_loss)] // a bar's width needs no precision
-            let share = if total == 0 {
-                0.
-            } else {
-                (used as f32 / total as f32).clamp(0., 1.)
-            };
+        .when_some(share, |d, share| {
             let fill = match share {
                 s if s >= 0.9 => palette().red,
                 s if s >= 0.75 => palette().amber,
@@ -243,7 +213,7 @@ fn stat(caption: &str, value: String, used: Option<(u64, u64)>) -> Div {
             };
             d.child(
                 div()
-                    .mt(px(6.))
+                    .mt(px(4.))
                     .w_full()
                     .h(px(4.))
                     .rounded_full()
@@ -259,115 +229,360 @@ fn stat(caption: &str, value: String, used: Option<(u64, u64)>) -> Div {
         })
 }
 
-/// A card with a heading, its count, and a table or the empty text.
-fn section(title: &str, empty: &str, cols: &[Col], rows: Vec<Vec<String>>) -> Div {
-    let n = rows.len();
-    card()
-        .child(
-            div()
-                .px(space::L)
-                .h(px(44.))
-                .flex()
-                .items_center()
-                .gap(space::S)
-                .child(
-                    div()
-                        .text_size(text::SECTION)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.to_owned()),
-                )
-                .child(count_badge(n)),
-        )
-        .child(if n == 0 {
-            div()
-                .px(space::L)
-                .pb(space::L)
-                .child(label(empty.to_owned()))
+/// Tmux sessions and containers, one line each: the live ones first.
+fn running(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> Div {
+    let tmux = s.tmux.iter().map(|t| {
+        let right = if t.attached {
+            "tmux · attached".to_owned()
         } else {
-            div()
-                .px(space::L)
-                .pb(space::XS)
-                .rounded_b(radius::L)
-                .child(table(cols, rows))
+            format!("tmux · {}", since(t.created))
+        };
+        (t.attached, t.name.clone(), right, false)
+    });
+    let containers = s.containers.iter().map(|c| {
+        let live = c.state == "running";
+        let right = if live {
+            c.image.clone()
+        } else {
+            format!("{} · {}", c.image, c.state)
+        };
+        (live, c.name.clone(), right, true)
+    });
+    let mut rows: Vec<_> = tmux.chain(containers).collect();
+    rows.sort_by_key(|(live, ..)| !live);
+    let total = rows.len();
+    let (rows, more) = capped(List::Running, rows, expanded, cx);
+    let lines = rows.into_iter().map(|(live, name, right, code)| {
+        line()
+            .child(dot(
+                if live {
+                    palette().green
+                } else {
+                    palette().text_muted
+                },
+                7.,
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(
+                label(right)
+                    .max_w(gpui::relative(0.6))
+                    .truncate()
+                    .when(code, |d| d.font_family(MONO)),
+            )
+    });
+    list(
+        "Running",
+        total,
+        "No tmux sessions or containers.",
+        lines.collect(),
+        more,
+    )
+}
+
+/// The repositories, those with uncommitted changes first, then by newest commit.
+fn repos(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> Div {
+    let mut rows: Vec<&RepoInfo> = s.repos.iter().collect();
+    rows.sort_by_key(|r| {
+        let newest = r.last_commit.as_ref().map_or(0, |c| c.time);
+        (r.dirty == 0, std::cmp::Reverse(newest))
+    });
+    let (rows, more) = capped(List::Repos, rows, expanded, cx);
+    let lines = rows.into_iter().map(|r| {
+        let branch = r.branch.as_deref().unwrap_or("(detached)");
+        let mut state = Vec::new();
+        if r.dirty > 0 {
+            state.push(format!("{} modified", r.dirty));
+        }
+        if let Some(n) = r.ahead.filter(|n| *n > 0) {
+            state.push(format!("{n} ahead"));
+        }
+        if let Some(n) = r.behind.filter(|n| *n > 0) {
+            state.push(format!("{n} behind"));
+        }
+        let pending = !state.is_empty();
+        let commit = r
+            .last_commit
+            .as_ref()
+            .map_or_default(|c| format!("{} · {}", since(c.time), c.subject));
+        div()
+            .py(px(5.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::S)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(text::META)
+                            .child(r.path.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(text::META)
+                            .text_color(rgb(if pending {
+                                palette().orange
+                            } else {
+                                palette().text_muted
+                            }))
+                            .child(if pending {
+                                state.join(", ")
+                            } else {
+                                "clean".to_owned()
+                            }),
+                    ),
+            )
+            .child(label(format!("{branch} · {commit}")).truncate())
+    });
+    list(
+        "Repositories",
+        s.repos.len(),
+        "No git repositories found.",
+        lines.collect(),
+        more,
+    )
+}
+
+/// One line per listening port, however many addresses it listens on.
+#[derive(Debug, PartialEq, Eq)]
+struct Port {
+    number: u16,
+    process: String,
+    reach: String,
+}
+
+fn open_ports(s: &Snapshot) -> Vec<Port> {
+    let mut by_port: BTreeMap<(u16, &str, &str), Vec<&str>> = BTreeMap::new();
+    for l in &s.listeners {
+        let process = l.process.as_deref().unwrap_or_default();
+        let addrs = by_port.entry((l.port, &l.proto, process)).or_default();
+        if !addrs.contains(&l.addr.as_str()) {
+            addrs.push(&l.addr);
+        }
+    }
+    by_port
+        .into_iter()
+        .map(|((port, proto, process), addrs)| {
+            let any = |a: &&str| matches!(*a, "0.0.0.0" | "::" | "*");
+            let local = |a: &&str| a.starts_with("127.") || *a == "::1";
+            let reach = if addrs.iter().any(any) {
+                "all addresses".to_owned()
+            } else if addrs.iter().all(local) {
+                "this VM only".to_owned()
+            } else {
+                addrs.join(", ")
+            };
+            Port {
+                number: port,
+                process: process.to_owned(),
+                reach: if proto.starts_with("udp") {
+                    format!("udp · {reach}")
+                } else {
+                    reach
+                },
+            }
+        })
+        .collect()
+}
+
+fn ports(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> Div {
+    let rows = open_ports(s);
+    let total = rows.len();
+    let (rows, more) = capped(List::Ports, rows, expanded, cx);
+    let lines = rows.into_iter().map(|p| {
+        line()
+            .child(
+                div()
+                    .w(px(56.))
+                    .flex_shrink_0()
+                    .font_family(MONO)
+                    .child(p.number.to_string()),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(p.process))
+            .child(label(p.reach).max_w(gpui::relative(0.6)).truncate())
+    });
+    list(
+        "Listening ports",
+        total,
+        "Nothing is listening.",
+        lines.collect(),
+        more,
+    )
+}
+
+/// The newest few events, told as the Timeline tells them.
+fn activity(recent: &[TimelineEntry], cx: &mut Context<AppView>) -> Div {
+    let rows: Vec<Div> = recent
+        .iter()
+        .take(6)
+        .map(|e| {
+            let r = describe(e);
+            line().child(time_cell(&r)).child(marker(&r)).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(sentence(&r)),
+            )
+        })
+        .collect();
+    let timeline = div()
+        .id("overview-timeline")
+        .cursor_pointer()
+        .text_size(text::META)
+        .text_color(rgb(palette().accent))
+        .hover(|s| s.text_color(rgb(palette().accent_hover)))
+        .child("Timeline")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.select_tab(Tab::Timeline, window, cx);
+        }));
+    panel("Latest activity")
+        .child(
+            heading("Latest activity", None)
+                .child(div().flex_1())
+                .child(timeline),
+        )
+        .child(if rows.is_empty() {
+            label("Nothing recorded yet.")
+        } else {
+            div().flex().flex_col().children(rows)
         })
 }
 
-fn ports_card(s: &Snapshot) -> Div {
-    section(
-        "Listening ports",
-        "Nothing is listening.",
-        &[mono("Address", 220.), col("PID", 90.), col("Process", 0.)],
-        s.listeners
-            .iter()
-            .map(|l| {
-                vec![
-                    format!("{}:{}", l.addr, l.port),
-                    l.pid.map_or_default(|p| p.to_string()),
-                    l.process.clone().unwrap_or_default(),
-                ]
-            })
-            .collect(),
-    )
-}
-
-fn repos_card(s: &Snapshot) -> Div {
-    section(
-        "Git repositories",
-        "No git repositories found.",
-        &[
-            mono("Path", 260.),
-            col("Branch", 180.),
-            col("Changes", 110.),
-            col("Last commit", 0.),
-        ],
-        s.repos
-            .iter()
-            .map(|r| {
-                let branch = r.branch.as_deref().unwrap_or("(detached)");
-                vec![
-                    r.path.clone(),
-                    match (r.ahead, r.behind) {
-                        (Some(a), Some(b)) if a + b > 0 => {
-                            format!("{branch} · {a} ahead, {b} behind")
-                        }
-                        _ => branch.to_owned(),
-                    },
-                    if r.dirty == 0 {
-                        "clean".into()
-                    } else {
-                        format!("{} modified", r.dirty)
-                    },
-                    r.last_commit
-                        .as_ref()
-                        .map_or_default(|c| format!("{} · {}", c.subject, since(c.time))),
-                ]
-            })
-            .collect(),
-    )
-}
-
-fn processes_card(s: &Snapshot) -> Div {
+/// Every process, the newest first.
+fn processes(s: &Snapshot, expanded: &HashSet<List>, cx: &mut Context<AppView>) -> Div {
     let mut procs: Vec<_> = s.processes.iter().collect();
     procs.sort_by_key(|p| std::cmp::Reverse(p.started_at));
-    section(
-        "Processes",
-        "No processes.",
-        &[
-            col("PID", 80.),
-            col("Running", 90.),
-            mono("Directory", 220.),
-            mono("Command", 0.),
-        ],
-        procs
-            .iter()
-            .map(|p| {
-                vec![
-                    p.pid.to_string(),
-                    duration(Utc::now().timestamp() - p.started_at),
-                    p.cwd.clone().unwrap_or_default(),
-                    p.cmdline.clone(),
-                ]
-            })
-            .collect(),
-    )
+    let (procs, more) = capped(List::Processes, procs, expanded, cx);
+    let rows: Vec<Vec<String>> = procs
+        .iter()
+        .map(|p| {
+            vec![
+                p.pid.to_string(),
+                duration(Utc::now().timestamp() - p.started_at),
+                p.cwd.clone().unwrap_or_default(),
+                p.cmdline.clone(),
+            ]
+        })
+        .collect();
+    panel("Processes")
+        .child(heading("Processes", Some(s.processes.len())))
+        .child(if rows.is_empty() {
+            label("No processes.")
+        } else {
+            table(
+                &[
+                    col("PID", 80.),
+                    col("Running", 90.),
+                    mono("Directory", 220.),
+                    mono("Command", 0.),
+                ],
+                rows,
+            )
+        })
+        .children(more)
+}
+
+/// A card for one part of the Overview.
+fn panel(title: &'static str) -> Div {
+    card()
+        .debug_selector(move || format!("overview: {title}"))
+        .p(space::L)
+        .gap(space::S)
+}
+
+/// A card's title, and how many rows its list has.
+fn heading(title: &'static str, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(space::S)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(text::SECTION)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .children(count.map(count_badge))
+}
+
+/// A card of `rows`, or `empty` when there are none.
+fn list(
+    title: &'static str,
+    total: usize,
+    empty: &'static str,
+    rows: Vec<Div>,
+    more: Option<AnyElement>,
+) -> Div {
+    panel(title)
+        .child(heading(title, Some(total)))
+        .child(if rows.is_empty() {
+            label(empty)
+        } else {
+            div().flex().flex_col().children(rows)
+        })
+        .children(more)
+}
+
+/// One row of a list.
+fn line() -> Div {
+    div().h(px(30.)).flex().items_center().gap(space::S)
+}
+
+fn since(unix: i64) -> String {
+    format!("{} ago", ago(Utc::now().timestamp() - unix))
+}
+
+fn gb(kb: u64) -> String {
+    const GIB: u64 = 1_048_576;
+    format!("{}.{}G", kb / GIB, kb % GIB * 10 / GIB)
+}
+
+#[cfg(test)]
+mod tests {
+    use vmdesk_proto::Listener;
+
+    use super::*;
+
+    #[test]
+    fn a_port_is_one_line_that_says_who_can_reach_it() {
+        let on = |addr: &str, port, process: &str| Listener {
+            proto: "tcp".into(),
+            addr: addr.into(),
+            port,
+            pid: None,
+            process: Some(process.into()),
+        };
+        let s = Snapshot {
+            listeners: vec![
+                on("127.0.0.1", 5432, "postgres"),
+                on("::1", 5432, "postgres"),
+                on("0.0.0.0", 22, "sshd"),
+                on("::", 22, "sshd"),
+                on("10.0.0.5", 8080, "api"),
+            ],
+            ..Snapshot::default()
+        };
+        let shown: Vec<_> = open_ports(&s)
+            .into_iter()
+            .map(|p| (p.number, p.process, p.reach))
+            .collect();
+        let row = |port, process: &str, reach: &str| (port, process.to_owned(), reach.to_owned());
+        assert_eq!(
+            shown,
+            [
+                row(22, "sshd", "all addresses"),
+                row(5432, "postgres", "this VM only"),
+                row(8080, "api", "10.0.0.5"),
+            ]
+        );
+    }
 }

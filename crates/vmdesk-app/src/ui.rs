@@ -1,6 +1,6 @@
 //! The main window: VM list on the left, the selected VM on the right.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -258,6 +258,8 @@ pub struct AppView {
     work: HashMap<VmId, String>,
     filter: String,
     selected: Option<VmId>,
+    /// The Overview's lists that show in full.
+    expanded: HashSet<crate::overview::List>,
     /// This computer's shells are shown in place of a VM; `selected` is then `None`.
     local: bool,
     /// The VM to go back to once the last of this computer's shells closes.
@@ -309,6 +311,7 @@ impl AppView {
             work: HashMap::new(),
             filter: String::new(),
             selected: None,
+            expanded: HashSet::new(),
             local: false,
             before_local: None,
             detail: None,
@@ -452,6 +455,7 @@ impl AppView {
             Place::Vm(id) => (Some(id), false),
         };
         self.detail = None;
+        self.expanded.clear();
         self.inline = None;
         self.key_prompt = None;
         self.confirm = None;
@@ -1341,6 +1345,14 @@ impl AppView {
             self.message = Some((format!("Could not save the theme: {e}"), true));
         }
         cx.refresh_windows();
+    }
+
+    /// Shows one of the Overview's lists in full, or cuts it short again.
+    pub(crate) fn toggle_list(&mut self, list: crate::overview::List, cx: &mut Context<Self>) {
+        if !self.expanded.remove(&list) {
+            self.expanded.insert(list);
+        }
+        cx.notify();
     }
 
     /// Makes the window `by` percent more opaque, or less when negative, and saves that.
@@ -2439,7 +2451,12 @@ impl AppView {
                     .gap(space::L)
                     .child(card_view(&work, adding, cx))
                     .when_some(d.snapshot.as_ref(), |el, s| {
-                        el.child(crate::overview::render(s, &d.timeline.events, cx))
+                        el.child(crate::overview::render(
+                            s,
+                            &d.timeline.events,
+                            &self.expanded,
+                            cx,
+                        ))
                     })
                     .into_any_element()
             }
