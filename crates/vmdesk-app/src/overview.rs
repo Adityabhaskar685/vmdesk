@@ -7,7 +7,7 @@ use vmdesk_db::TimelineEntry;
 use vmdesk_proto::Snapshot;
 
 use crate::kit::{Col, card, col, count_badge, dot, label, mono, table};
-use crate::theme::{MONO, palette, radius, space, text};
+use crate::theme::{MONO, card_fill, palette, radius, space, text};
 use crate::timeline_view::{describe, marker, sentence, time_cell};
 use crate::ui::{AppView, Tab};
 
@@ -220,7 +220,7 @@ fn stat(caption: &str, value: String, used: Option<(u64, u64)>) -> Div {
         .rounded(radius::L)
         .border_1()
         .border_color(rgb(palette().border))
-        .bg(rgb(palette().surface))
+        .bg(card_fill(palette().surface))
         .child(label(caption.to_owned()))
         .child(
             div()

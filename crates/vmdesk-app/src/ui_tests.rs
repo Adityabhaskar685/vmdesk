@@ -1173,15 +1173,19 @@ fn the_terminal_maximizes_and_restores(cx: &mut TestAppContext) {
 
     click(cx, "terminal");
     wait(cx, &view, "the shell", |v| v.terminal.is_some());
-    assert!(shown(cx, "collect"), "the machine header is shown normally");
+    assert!(shown(cx, "add-vm"), "the machine list is shown normally");
+    assert!(
+        !shown(cx, "collect"),
+        "the machine header makes room for the shells"
+    );
 
     click(cx, "terminal-max");
     wait(cx, &view, "the maximized pane", |v| {
         v.terminal.as_ref().is_some_and(|p| p.maximized)
     });
     assert!(
-        !shown(cx, "collect") && !shown(cx, "add-vm"),
-        "the machine header and list are hidden while maximized"
+        !shown(cx, "add-vm"),
+        "the machine list is hidden while maximized"
     );
     assert!(
         shown(cx, "tab-overview"),
@@ -1192,7 +1196,9 @@ fn the_terminal_maximizes_and_restores(cx: &mut TestAppContext) {
     wait(cx, &view, "the restored pane", |v| {
         v.terminal.as_ref().is_some_and(|p| !p.maximized)
     });
-    assert!(shown(cx, "collect"));
+    assert!(shown(cx, "add-vm"));
+    click(cx, "tab-overview");
+    assert!(shown(cx, "collect"), "the header is back on the other tabs");
 }
 
 fn leaf_ids(node: &TerminalNode) -> Vec<u64> {
@@ -1630,4 +1636,26 @@ fn a_large_paste_into_a_local_shell_does_not_stall(cx: &mut TestAppContext) {
     wait(cx, &view, "the shell to read it all and exit", |v| {
         v.terminal.is_none()
     });
+}
+
+#[gpui::test]
+fn the_window_opacity_is_changed_and_saved_from_the_theme_picker(cx: &mut TestAppContext) {
+    use crate::theme::palette::{opacity, set_opacity};
+    let env = env();
+    seed_vm(&env, AgentState::Unknown, None);
+    let (_view, cx) = open_lab(cx, &env);
+    let before = opacity();
+    click(cx, "open-themes");
+    click(cx, "opacity-down");
+    assert_eq!(opacity(), before - 5);
+    let saved = std::fs::read_to_string(env.backend.data_dir.join("settings.json")).unwrap();
+    assert!(
+        saved.contains(&format!("\"opacity\": {}", before - 5)),
+        "{saved}"
+    );
+    click(cx, "opacity-up");
+    assert_eq!(opacity(), before);
+    set_opacity(0);
+    assert_eq!(opacity(), 50, "never so clear that it cannot be read");
+    set_opacity(before);
 }

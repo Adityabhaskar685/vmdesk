@@ -10,7 +10,7 @@ use vmdesk_proto::Snapshot;
 
 use super::{AppView, Tab, headline_tone, sentence_case};
 use crate::kit::{dot, label, pill};
-use crate::theme::{MONO, palette, radius, space, text, tone_color};
+use crate::theme::{MONO, card_fill, palette, radius, space, text, tone_color};
 
 pub(super) const WIDTH: f32 = 280.;
 
@@ -37,7 +37,7 @@ impl AppView {
             .flex_col()
             .gap(space::M)
             .rounded(radius::L)
-            .bg(rgb(palette().surface))
+            .bg(card_fill(palette().surface))
             .border_1()
             .border_color(rgb(palette().border))
             .children(vm.map(|vm| self.inspector_header(vm)))

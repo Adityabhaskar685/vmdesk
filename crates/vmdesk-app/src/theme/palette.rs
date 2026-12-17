@@ -9,7 +9,7 @@
 #![allow(clippy::unreadable_literal)] // hex colours read best as written
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 
 /// Every colour a view draws with.
@@ -115,7 +115,7 @@ pub const DARK: Palette = Palette {
     pink: 0xf5c2e7,
     term: TermColors {
         foreground: 0xcdd6f4,
-        background: 0x11111b,
+        background: 0x1e1e2e,
         cursor: 0xf5e0dc,
         selection: 0x45475a,
         selection_fg: None,
@@ -327,14 +327,40 @@ fn ghostty_theme_dirs() -> Vec<PathBuf> {
 
 const SETTINGS: &str = "settings.json";
 
-/// Applies the theme named by `VMDESK_THEME`, else the one saved in `data_dir`. An unknown
-/// name leaves the default.
+/// The least and most opaque the window can be, in percent.
+pub const OPACITY: std::ops::RangeInclusive<u8> = 50..=100;
+
+static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(85);
+
+/// How opaque the window's background is, in percent.
+#[must_use]
+pub fn opacity() -> u8 {
+    WINDOW_OPACITY.load(Ordering::Relaxed)
+}
+
+pub fn set_opacity(percent: u8) {
+    let percent = percent.clamp(*OPACITY.start(), *OPACITY.end());
+    WINDOW_OPACITY.store(percent, Ordering::Relaxed);
+}
+
+fn settings(data_dir: &Path) -> serde_json::Value {
+    std::fs::read_to_string(data_dir.join(SETTINGS))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+/// Applies the opacity saved in `data_dir`, and the theme named by `VMDESK_THEME`, else the
+/// saved one. An unknown name leaves the default.
 pub fn select_saved(data_dir: &Path) {
-    let wanted = std::env::var("VMDESK_THEME").ok().or_else(|| {
-        let text = std::fs::read_to_string(data_dir.join(SETTINGS)).ok()?;
-        let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
-        settings["theme"].as_str().map(str::to_owned)
-    });
+    let settings = settings(data_dir);
+    if let Some(percent) = settings["opacity"].as_u64() {
+        set_opacity(u8::try_from(percent).unwrap_or(u8::MAX));
+    }
+    let wanted = std::env::var("VMDESK_THEME")
+        .ok()
+        .or_else(|| settings["theme"].as_str().map(str::to_owned));
     if let Some(name) = wanted
         && !select(&name)
     {
@@ -342,16 +368,22 @@ pub fn select_saved(data_dir: &Path) {
     }
 }
 
-/// Saves `name` as the theme to start with, keeping any other settings in the file.
+/// Saves `name` as the theme to start with.
 pub fn remember(data_dir: &Path, name: &str) -> std::io::Result<()> {
+    save(data_dir, "theme", name.into())
+}
+
+/// Saves the window's opacity to start with.
+pub fn remember_opacity(data_dir: &Path) -> std::io::Result<()> {
+    save(data_dir, "opacity", opacity().into())
+}
+
+/// Saves one setting, keeping any others in the file.
+fn save(data_dir: &Path, key: &str, value: serde_json::Value) -> std::io::Result<()> {
     std::fs::create_dir_all(data_dir)?;
     let path = data_dir.join(SETTINGS);
-    let mut settings: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
-    settings["theme"] = serde_json::Value::String(name.to_owned());
+    let mut settings = settings(data_dir);
+    settings[key] = value;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(&settings)?)?;
     std::fs::rename(tmp, path)
@@ -445,10 +477,7 @@ fn derive(term: TermColors) -> Palette {
         purple: term.ansi[5],
         orange: mix(term.ansi[1], term.ansi[3], 0.5),
         pink: term.ansi[13],
-        term: TermColors {
-            background: if dark { shade(0.28) } else { bg },
-            ..term
-        },
+        term,
     }
 }
 

@@ -27,8 +27,8 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px,
-    size,
+    App, AppContext, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, px, size,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -83,6 +83,8 @@ fn main() -> anyhow::Result<()> {
                     ..Default::default()
                 }),
                 app_id: Some("vmdesk".to_owned()),
+                // The frame's shadow, rounded corners and translucent background need it.
+                window_background: WindowBackgroundAppearance::Transparent,
                 // GNOME does not decorate Wayland windows; the app draws its own frame.
                 window_decorations: Some(WindowDecorations::Client),
                 ..Default::default()

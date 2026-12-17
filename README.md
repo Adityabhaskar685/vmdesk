@@ -88,7 +88,7 @@ The window has three parts:
 - **The top bar** holds a tab per open machine (the selected one, and every machine whose
   shells are running), the selected machine's views, **Search events** and the theme picker.
 - **The machine page** shows the VM's name and state, one line with its login, path, SSH result
-  and agent, and the open view.
+  and agent, and the open view. Over shells it makes room: only what needs your attention shows.
 
 The app checks reachability and collects snapshots itself, in the background. Nothing else
 needs to be running.
@@ -170,6 +170,9 @@ default), VMDesk Light, and every Ghostty theme installed on the machine (Ghostt
 in `~/.config/ghostty/themes`). Type to filter, and click a theme to use it at once, terminals
 included. The choice is saved and used at the next start; `VMDESK_THEME` picks one for a single
 run. Ghostty's themes are read only when the picker opens.
+
+The window lets the desktop show through. **Window opacity** in the picker sets how much, from 50%
+to 100% (solid); it starts at 85% and is saved too. On X11 this needs a compositing window manager.
 
 ### Keyboard shortcuts
 
@@ -314,7 +317,7 @@ branches, commit subjects, containers, tmux sessions and listening processes.
 | `RUST_LOG` | Log verbosity |
 
 The data directory is `~/.local/share/vmdesk/` on Linux and `~/Library/Application Support/vmdesk/`
-on macOS. It holds `vmdesk.db` (migrations run on start), `settings.json` (the theme) and `ssh/`,
+on macOS. It holds `vmdesk.db` (migrations run on start), `settings.json` (the theme and opacity) and `ssh/`,
 the SSH configs that **Open in external terminal** writes. Passwords live in the OS keychain (Secret Service, such as GNOME Keyring), and
 the database stores only the entry name.
 

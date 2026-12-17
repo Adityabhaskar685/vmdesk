@@ -8,7 +8,9 @@ use super::{AppView, headline_tone};
 use crate::backend::Place;
 use crate::icon::{Icon, icon};
 use crate::kit::{dot, label};
-use crate::theme::{CONTROL_HEIGHT, palette, radius, space, text, tint, tone_color};
+use crate::theme::{
+    CONTROL_HEIGHT, alpha, card_fill, palette, radius, space, text, tint, tone_color,
+};
 
 pub(super) const SIDEBAR_WIDTH: f32 = 264.;
 const RAIL_WIDTH: f32 = 56.;
@@ -127,12 +129,12 @@ impl AppView {
             .rounded(radius::M)
             .cursor_pointer()
             .border_1()
-            .border_color(rgb(if selected {
-                palette().border_strong
+            .border_color(if selected {
+                rgb(palette().border_strong)
             } else {
-                palette().surface
-            }))
-            .when(selected, |d| d.bg(rgb(palette().elevated)))
+                alpha(0, 0)
+            })
+            .when(selected, |d| d.bg(card_fill(palette().hover)))
             .when(!selected, |d| d.hover(|s| s.bg(rgb(palette().hover))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.close_search(window, cx);
@@ -194,7 +196,6 @@ impl AppView {
             } else {
                 palette().border
             }))
-            .bg(rgb(palette().bg))
             .cursor_pointer()
             .text_size(text::META)
             .text_color(rgb(palette().text_secondary))
@@ -230,9 +231,6 @@ impl AppView {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette().surface))
-            .border_r_1()
-            .border_color(rgb(palette().border))
             .child(
                 div()
                     .p(space::M)
@@ -349,9 +347,6 @@ impl AppView {
             .flex_col()
             .items_center()
             .gap(px(6.))
-            .bg(rgb(palette().surface))
-            .border_r_1()
-            .border_color(rgb(palette().border))
             .child(
                 div()
                     .id("rail-local")
@@ -407,7 +402,7 @@ impl AppView {
                             .size(px(9.))
                             .rounded_full()
                             .border_2()
-                            .border_color(rgb(palette().surface))
+                            .border_color(rgb(palette().bg))
                             .bg(rgb(tone_color(headline_tone(self.headline(vm))))),
                     )
             }))

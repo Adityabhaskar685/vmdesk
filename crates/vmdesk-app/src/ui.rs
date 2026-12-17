@@ -25,7 +25,7 @@ use crate::kit::{
 use crate::search_view::{DEBOUNCE, Search, SearchState};
 use crate::term_view::{ShellExited, TerminalView};
 use crate::theme::{
-    CONTROL_HEIGHT, MONO, SANS, Tone, palette, radius, space, text, tint, tone_color,
+    CONTROL_HEIGHT, MONO, SANS, Tone, card_fill, palette, radius, space, text, tint, tone_color,
 };
 use crate::theme_view::ThemePicker;
 use crate::timeline_view::{HIGHLIGHT, TimelineWindow};
@@ -1343,6 +1343,16 @@ impl AppView {
         cx.refresh_windows();
     }
 
+    /// Makes the window `by` percent more opaque, or less when negative, and saves that.
+    pub(crate) fn change_opacity(&mut self, by: i8, cx: &mut Context<Self>) {
+        use crate::theme::palette::{opacity, remember_opacity, set_opacity};
+        set_opacity(opacity().saturating_add_signed(by));
+        if let Err(e) = remember_opacity(&self.backend.data_dir) {
+            self.message = Some((format!("Could not save the opacity: {e}"), true));
+        }
+        cx.refresh_windows();
+    }
+
     /// Opens the event search, or moves the focus back into it.
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.add.is_some() {
@@ -2160,7 +2170,7 @@ impl AppView {
             } else {
                 palette().border
             }))
-            .bg(rgb(palette().elevated))
+            .bg(card_fill(palette().term.background))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
@@ -2173,6 +2183,8 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .pl(space::S)
+                    .pb(px(6.))
                     // Cached: a shell that has not changed reuses its last frame when another
                     // shell, or the window around it, draws again.
                     .child(
@@ -2320,10 +2332,7 @@ impl AppView {
             .items_center()
             .gap(px(4.))
             .h(px(36.))
-            .px(space::M)
-            .bg(rgb(palette().surface))
-            .border_b_1()
-            .border_color(rgb(palette().border))
+            .px(space::S)
             .child(
                 div()
                     .flex()
@@ -2343,11 +2352,7 @@ impl AppView {
                             .pl(px(8.))
                             .pr(px(2.))
                             .rounded(radius::M)
-                            .bg(if active {
-                                rgb(palette().elevated)
-                            } else {
-                                rgb(palette().surface)
-                            })
+                            .when(active, |d| d.bg(card_fill(palette().hover)))
                             .text_color(if active {
                                 rgb(palette().text)
                             } else {
@@ -2686,14 +2691,21 @@ impl AppView {
     fn render_header(&self, vm: &Vm, cx: &mut Context<Self>) -> gpui::Div {
         let id = vm.id;
         let status = self.status.get(&id);
+        // Over shells only what needs attention: the top bar names the machine, and the
+        // inspector shows its state.
+        let shells = self.tab == Tab::Terminal;
         div()
-            .px(space::XL)
-            .pt(space::XL)
-            .pb(space::L)
             .flex()
             .flex_col()
             .gap(space::L)
-            .child(self.title_row(vm, cx))
+            .map(|d| {
+                if shells {
+                    d.px(space::M)
+                } else {
+                    d.px(space::XL).pt(space::XL).pb(space::L)
+                }
+            })
+            .when(!shells, |d| d.child(self.title_row(vm, cx)))
             .when_some(status.and_then(|s| s.detail.clone()), |d, detail| {
                 d.child(
                     div()
@@ -2761,7 +2773,6 @@ impl AppView {
             .gap(px(2.))
             .self_start()
             .rounded(radius::L)
-            .bg(rgb(palette().bg))
             .border_1()
             .border_color(rgb(palette().border))
             .child(self.tab_button("tab-overview", "Overview", Tab::Overview, cx))
@@ -2850,7 +2861,6 @@ impl Render for AppView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(palette().bg))
             .text_color(rgb(palette().text))
             .font_family(SANS)
             .text_size(text::BODY)

@@ -10,8 +10,8 @@ use gpui::{
 
 use crate::field::TextField;
 use crate::icon::{Icon, icon};
-use crate::kit::label;
-use crate::theme::palette::active_name;
+use crate::kit::{icon_button, label};
+use crate::theme::palette::{active_name, opacity};
 use crate::theme::{Theme, palette, radius, space, text, themes, tint};
 use crate::ui::AppView;
 
@@ -106,6 +106,7 @@ pub fn render(picker: &ThemePicker, cx: &mut Context<AppView>) -> Div {
                 )
                 .child(label("Esc closes")),
         )
+        .child(opacity_row(cx))
         .child(div().max_w(px(640.)).child(picker.field.clone()))
         .child(if count == 0 {
             div()
@@ -114,6 +115,30 @@ pub fn render(picker: &ThemePicker, cx: &mut Context<AppView>) -> Div {
         } else {
             div().flex_1().min_h_0().flex().flex_col().child(list)
         })
+}
+
+/// How much of the desktop shows through the window.
+fn opacity_row(cx: &mut Context<AppView>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(space::S)
+        .child(div().mr(space::S).child("Window opacity"))
+        .child(
+            icon_button("opacity-down", Icon::Minus, false)
+                .on_click(cx.listener(|this, _, _, cx| this.change_opacity(-5, cx))),
+        )
+        .child(
+            div()
+                .w(px(44.))
+                .flex()
+                .justify_center()
+                .child(format!("{}%", opacity())),
+        )
+        .child(
+            icon_button("opacity-up", Icon::Plus, false)
+                .on_click(cx.listener(|this, _, _, cx| this.change_opacity(5, cx))),
+        )
 }
 
 fn row(theme: &Arc<Theme>, active: bool, cx: &mut Context<AppView>) -> AnyElement {

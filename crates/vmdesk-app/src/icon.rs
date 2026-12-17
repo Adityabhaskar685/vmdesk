@@ -8,6 +8,7 @@ pub enum Icon {
     Search,
     More,
     Plus,
+    Minus,
     Terminal,
     Close,
     Expand,
@@ -58,6 +59,7 @@ impl Icon {
                     r: 1.4,
                 },
             ],
+            Self::Minus => &[Stroke::Line(&[(3., 8.), (13., 8.)])],
             Self::Plus => &[
                 Stroke::Line(&[(8., 3.5), (8., 12.5)]),
                 Stroke::Line(&[(3.5, 8.), (12.5, 8.)]),

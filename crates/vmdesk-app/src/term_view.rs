@@ -866,7 +866,8 @@ impl Render for TerminalView {
             }
         }
         let frame = PaintFrame::capture(&mut self.render_state, &theme, focused);
-        let background = to_hsla(frame.background);
+        // The card behind shows through, unless a program set its own background.
+        let background = (frame.background != theme.background).then(|| to_hsla(frame.background));
         let status = self.status.clone().or_else(|| {
             self.closed
                 .as_ref()
@@ -906,7 +907,7 @@ impl Render for TerminalView {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(background)
+            .when_some(background, gpui::Styled::bg)
             .child(
                 canvas(
                     move |bounds, window, cx| {

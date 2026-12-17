@@ -1,6 +1,6 @@
 //! The design tokens every view draws with: colours, spacing, radii and text sizes.
 
-use gpui::{Pixels, Rgba, px, rgba};
+use gpui::{Pixels, Rgba, px, rgb, rgba};
 
 pub use palette::{Source, Theme, generation, palette, select_saved, themes};
 
@@ -54,6 +54,24 @@ pub fn tone_color(tone: Tone) -> u32 {
 
 pub fn alpha(c: u32, a: u8) -> Rgba {
     rgba((c << 8) | u32::from(a))
+}
+
+/// The window's background, as see-through as the user chose.
+pub fn window_fill() -> Rgba {
+    Rgba {
+        a: f32::from(palette::opacity()) / 100.,
+        ..rgb(palette().bg)
+    }
+}
+
+/// A card's background in `c`, over [`window_fill`]. The two layers add up, so a card lets
+/// through enough to belong to the window, but less than it, which keeps its text readable.
+pub fn card_fill(c: u32) -> Rgba {
+    let see_through = 1. - f32::from(palette::opacity()) / 100.;
+    Rgba {
+        a: (1. - 2.5 * see_through).max(0.3),
+        ..rgb(c)
+    }
 }
 
 /// `c` at low opacity: the background of a pill or badge in that colour.

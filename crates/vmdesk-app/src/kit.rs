@@ -8,7 +8,7 @@ use gpui::{
 
 use crate::icon::{Icon, icon};
 use crate::theme::{
-    CONTROL_HEIGHT, MONO, Tone, alpha, palette, radius, space, text, tint, tone_color,
+    CONTROL_HEIGHT, MONO, Tone, alpha, card_fill, palette, radius, space, text, tint, tone_color,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub fn card() -> Div {
         .rounded(radius::L)
         .border_1()
         .border_color(rgb(palette().border))
-        .bg(rgb(palette().surface))
+        .bg(card_fill(palette().surface))
 }
 
 /// A tinted box for a question or a problem, in `tone`'s colour.
