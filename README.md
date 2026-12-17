@@ -3,11 +3,12 @@
 VMDesk keeps track of the development VMs you work on: where each one is, how to reach it, what is
 running there, and what you were doing on it. It is a native desktop app and a `vmdesk` CLI. Both
 run on your laptop, keep their state in a local SQLite database, and reach every VM over SSH,
-directly or through jump hosts. The app has a built-in terminal with tabs and splits, so a shell
-on any VM is one click away. An optional agent on a VM records history while your laptop is
-away.
+directly or through jump hosts. **Resume** takes you back into what you were doing on a VM, and
+**Go to** jumps to any machine, tmux session, repo or container by name. The built-in terminal has
+tabs and splits, for the VMs and for this computer. An optional agent on a VM records history while
+your laptop is away.
 
-![The VMDesk window: a list of VMs on the left, and the selected VM's current work, system and tmux sessions on the right](docs/screenshots/overview.png)
+![The VMDesk window: a list of VMs on the left, and on the right the selected VM's current work with a Resume button, its system figures, what runs there and the latest activity](docs/screenshots/overview.png)
 
 Screenshots use a database of fictional VMs (see [Make demo data](#make-demo-data)).
 
@@ -21,7 +22,7 @@ Screenshots use a database of fictional VMs (see [Make demo data](#make-demo-dat
 | M5 | Desktop app | Done |
 | M6 | On-VM agent: history while the laptop is away | Done |
 | M7 | Work sessions, current work, notes, event search | Done |
-| M8 | Built-in terminal (libghostty) with tabs and splits | Done |
+| M8 | Built-in terminal (libghostty) with tabs and splits, on VMs and this computer | Done |
 | M9 | First cloud provider | Planned |
 
 ## Install
@@ -87,8 +88,7 @@ The window has three parts:
   to clear the filter. **+** adds a VM.
 - **The top bar** holds a tab per open machine (the selected one, and every machine whose
   shells are running), the selected machine's views, **Go to**, **Search events** and the theme
-  picker. **Go to** (Ctrl+P) jumps to a machine, or straight into a tmux session, repo or
-  container on any of them: type part of the name and press Enter.
+  picker.
 - **The machine page** shows the VM's name and state, one line with its login, path, SSH result
   and agent, and the open view. Over shells it makes room: only what needs your attention shows.
 
@@ -97,14 +97,8 @@ needs to be running.
 
 ### The views
 
-- **Overview** starts with **You were working on**: the command or tmux session you were using,
-  its repo and branch with uncommitted changes, and since when, under your newest note.
-  **Add note** pins a note to the session. **System** follows with uptime, load, memory and the
-  disks, fullest first. Below it, what runs there and the repos (uncommitted work first) sit beside
-  the latest activity and the listening ports, then the processes. Long lists are cut short;
-  **Show all** opens one. You can act on what you see: **Resume** goes back into the tmux session
-  you were using (or opens a shell where you were), and rows have **Attach**, **Shell**, **Logs**
-  and **Open** buttons. Each types its command into a new shell, so you see what ran.
+- **Overview** shows what you were doing and the state of the VM; see
+  [The Overview](#the-overview).
 - **Sessions** lists stretches of activity, newest first, with the repos and commands in each.
   Click a title to rename the session.
 - **Timeline** tells each event as a sentence under a day header, with its source (`agent`,
@@ -114,6 +108,34 @@ needs to be running.
 ![The Sessions view: an ongoing titled session with its repos, commands and a note, and an older untitled session](docs/screenshots/sessions.png)
 
 ![The Timeline view: started and exited commands, a commit, a branch switch and a container start, grouped under Today and Yesterday](docs/screenshots/timeline.png)
+
+### The Overview
+
+- **You were working on** names the command or tmux session you were using, its repo and branch
+  with uncommitted changes, and since when, under your newest note. **Resume** goes back into that
+  tmux session; without one, **Open shell there** opens a shell in the directory. **Add note** pins a
+  note to the session.
+- **System** has the uptime, load, memory and disks, fullest first.
+- **Running** lists tmux sessions and containers, live ones first. **Attach** joins a tmux session,
+  **Shell** opens a shell in a container, and **Logs** follows its log.
+- **Repositories** lists those with uncommitted changes first. **Open** starts a shell in one.
+- **Latest activity** is the newest of the Timeline, without plain shells starting and ending.
+- **Listening ports** says who can reach each port: all addresses, this VM only, or the address it
+  listens on.
+- **Processes** come last, newest first.
+
+Long lists are cut short; **Show all** opens one. The buttons type their command into a new shell in
+the Terminal view, so you see what ran and, if it fails, why. The container buttons need a login that
+may run `docker`. Detaching from tmux closes the shell.
+
+### Go to
+
+**Go to** (Ctrl+P, or Ctrl+Shift+K inside a shell) jumps to a machine, or straight into a tmux
+session, repo or running container on any of them. Type part of the name, the kind or the machine,
+such as `fix` or `repo build`, choose with ↑/↓ and press Enter. It knows what the latest snapshots
+held, so it also lists what is on a VM you cannot reach now.
+
+![Go to, with "inv" typed: a repo and two containers on build-01](docs/screenshots/go-to.png)
 
 ### Search
 
@@ -162,10 +184,9 @@ installed of Ghostty, `x-terminal-emulator`, Ptyxis, GNOME Terminal, kitty and x
   keys, a key file, or a password in the OS keychain) and an optional jump host.
 - **Refresh** collects a new snapshot. The open VM is also collected every 2 minutes while it is
   reachable.
-- **⋯** holds **Check now**, **Add to favourites**, **Edit VM…**,
-  **Open in external terminal**, **Remove VM…**, and
-  **Install agent**, **Upgrade agent** or **Remove agent…**. Removing a VM deletes it from
-  VMDesk with its history, host keys and stored password; the VM itself is not touched.
+- **⋯** holds **Check now**, **Add to favourites**, **Edit VM…**, **Open in external terminal**,
+  **Remove VM…**, and **Install agent**, **Upgrade agent** or **Remove agent…**. A favourite is
+  listed first and checked every minute. Removing a VM deletes it from VMDesk with its history, host keys and stored password; the VM itself is not touched.
 - **Review host key…** appears when a VM's host key is new or has changed. It shows the
   fingerprint and whether it matches your `~/.ssh/known_hosts`.
 
@@ -178,8 +199,8 @@ included. The choice is saved and used at the next start; `VMDESK_THEME` picks o
 run. Ghostty's themes are read only when the picker opens.
 
 The window lets the desktop show through. **Window opacity** in the picker sets how much, from 50%
-to 100% (solid); it starts at 95% and is saved too. A maximized or tiled window is always
-solid. On X11 this needs a compositing window manager.
+to 100% (solid); it starts at 95% and is saved too. A maximized or tiled window is always solid. On
+X11 this needs a compositing window manager.
 
 ### Keyboard shortcuts
 
@@ -326,14 +347,14 @@ branches, commit subjects, containers, tmux sessions and listening processes.
 | `RUST_LOG` | Log verbosity |
 
 The data directory is `~/.local/share/vmdesk/` on Linux and `~/Library/Application Support/vmdesk/`
-on macOS. It holds `vmdesk.db` (migrations run on start), `settings.json` (the theme and opacity) and `ssh/`,
-the SSH configs that **Open in external terminal** writes. Passwords live in the OS keychain (Secret Service, such as GNOME Keyring), and
-the database stores only the entry name.
+on macOS. It holds `vmdesk.db` (migrations run on start), `settings.json` (the theme and opacity)
+and `ssh/`, the SSH configs that **Open in external terminal** writes. Passwords live in the OS
+keychain (Secret Service, such as GNOME Keyring), and the database stores only the entry name.
 
-The app uses about 110 MB and next to no CPU when idle. At start it re-executes itself once with
+The app uses about 70 MB with the demo data open, and next to no CPU when idle. At start it re-executes itself once with
 the graphics loaders limited to the Vulkan drivers of the GPUs present, which saves about 55 MB
-of Mesa GL and `libLLVM`. Programs it starts, such as an external terminal, get the normal
-environment back.
+of Mesa GL and `libLLVM`. Programs it starts, such as an external terminal or a shell on this
+computer, get the normal environment back.
 
 ## Develop
 
@@ -360,7 +381,8 @@ cargo run -p vmdesk-db --example demo_data -- /tmp/vmdesk-demo
 VMDESK_DATA_DIR=/tmp/vmdesk-demo VMDESK_NO_BACKGROUND=1 target/release/vmdesk-app build-01
 ```
 
-The screenshots in `docs/screenshots/` come from that database, rendered on Xvfb.
+The screenshots in `docs/screenshots/` come from that database, taken in a headless GNOME session at
+100% opacity. The shells in the terminal one show canned output.
 
 ### Repository layout
 
