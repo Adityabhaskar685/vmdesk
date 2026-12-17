@@ -3,6 +3,7 @@
 //! awaited from a GPUI task.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,6 +38,25 @@ pub struct Backend {
     /// Whether the app connects to VMs on its own (checks, polls, refreshing the open
     /// VM). Off with `VMDESK_NO_BACKGROUND`, for demos of a database of fictional VMs.
     pub background: bool,
+    /// The shell a terminal on this computer runs: `$SHELL`.
+    pub local_shell: OsString,
+}
+
+/// Where a terminal's shell runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The computer the app runs on.
+    Local,
+    Vm(VmId),
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Local => f.write_str("local"),
+            Self::Vm(id) => id.fmt(f),
+        }
+    }
 }
 
 /// What the VM list needs, loaded in one go.
@@ -110,6 +130,7 @@ impl Backend {
             db,
             data_dir,
             background: true,
+            local_shell: std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()),
         }
     }
 

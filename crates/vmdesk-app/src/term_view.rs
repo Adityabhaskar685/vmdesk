@@ -1,5 +1,5 @@
-//! The embedded terminal: libghostty-vt's grid painted with GPUI, and the SSH pty behind
-//! it.
+//! The embedded terminal: libghostty-vt's grid painted with GPUI, and the pty behind
+//! it, on a VM over SSH or on this computer.
 //!
 //! The design follows Rex's GPUI terminal pane. The differences are where the bytes come
 //! from: Rex mirrors a server that owns the terminal and sends key presses as JSON, while
@@ -36,14 +36,13 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Task,
     TextAlign, TextRun, Window, canvas, div, fill, font, outline, point, prelude::*, px, rgb, size,
 };
-use vmdesk_core::VmId;
 use vmdesk_terminal::{
     CursorShape, Frame as TermFrame, Key, KeyAction, KeyEncoder, KeyEvent, Mods, MouseAction,
     MouseButton as TermMouseButton, MouseEncoder, MouseEvent as TermMouseEvent, RenderState, Rgb,
     Scroll, Terminal, ViewportPoint, Width, encode_focus, encode_paste,
 };
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Place};
 use crate::term_keys;
 use crate::term_session::{Ended, SharedTerm, TermEvent, TerminalSession};
 use crate::theme::{self, MONO, palette};
@@ -85,7 +84,7 @@ const FONT_FALLBACKS: &[&str] = &[
 
 pub struct TerminalView {
     backend: Backend,
-    vm: VmId,
+    place: Place,
     font: Font,
     session: TerminalSession,
     term: SharedTerm,
@@ -131,12 +130,12 @@ struct CellMetrics {
 }
 
 impl TerminalView {
-    pub fn new(backend: Backend, vm: VmId, cx: &mut Context<Self>) -> Self {
-        let (term, session) = start_session(&backend, vm);
+    pub fn new(backend: Backend, place: Place, cx: &mut Context<Self>) -> Self {
+        let (term, session) = start_session(&backend, place);
         let events = watch(&session, cx);
         Self {
             backend,
-            vm,
+            place,
             font: terminal_font(cx),
             session,
             term,
@@ -165,6 +164,11 @@ impl TerminalView {
     }
 
     #[cfg(test)]
+    pub(crate) fn send(&self, bytes: Vec<u8>) {
+        self.session.send(bytes);
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.is_some()
     }
@@ -175,7 +179,7 @@ impl TerminalView {
 
     /// The connection dropped: open a fresh pty and terminal, keeping the tab in place.
     fn reconnect(&mut self, cx: &mut Context<Self>) {
-        let (term, session) = start_session(&self.backend, self.vm);
+        let (term, session) = start_session(&self.backend, self.place);
         self.term = term;
         self.session = session;
         self._events = watch(&self.session, cx);
@@ -632,11 +636,11 @@ impl TerminalView {
 }
 
 /// Builds a terminal with the app's colours and starts connecting it.
-fn start_session(backend: &Backend, vm: VmId) -> (SharedTerm, TerminalSession) {
+fn start_session(backend: &Backend, place: Place) -> (SharedTerm, TerminalSession) {
     let mut terminal = Terminal::new(80, 24).expect("creating a terminal");
     PanelTheme::app().apply(&mut terminal);
     let term: SharedTerm = std::sync::Arc::new(Mutex::new(terminal));
-    let session = TerminalSession::start(backend, vm, &term);
+    let session = TerminalSession::start(backend, place, &term);
     (term, session)
 }
 
@@ -876,7 +880,7 @@ impl Render for TerminalView {
             .map(|text| self.render_paste_prompt(text, cx));
 
         div()
-            .id(SharedString::from(format!("terminal-{}", self.vm)))
+            .id(SharedString::from(format!("terminal-{}", self.place)))
             .track_focus(&self.focus_handle)
             .key_context("Terminal")
             .on_key_down(cx.listener(Self::on_key_down))
@@ -972,10 +976,13 @@ impl TerminalView {
         let height = height.max(24.);
         let top = top.min(f32::from(track) - height);
         let active = self.scroll_drag.is_some() || !at_bottom;
-        let group = SharedString::from(format!("scrollbar-{}", self.vm));
+        let group = SharedString::from(format!("scrollbar-{}", self.place));
         Some(
             div()
-                .id(SharedString::from(format!("scrollbar-track-{}", self.vm)))
+                .id(SharedString::from(format!(
+                    "scrollbar-track-{}",
+                    self.place
+                )))
                 .group(group.clone())
                 .absolute()
                 .top_0()

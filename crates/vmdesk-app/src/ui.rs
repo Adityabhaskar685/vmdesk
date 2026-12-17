@@ -14,7 +14,7 @@ use vmdesk_core::{AgentState, Headline, Hop, SshState, Vm, VmId, VmStatus};
 use vmdesk_db::{EventKey, NoteId, SessionId};
 
 use crate::agent_view::{AgentAction, AgentView};
-use crate::backend::{Backend, Detail, Inventory, KeyProblem};
+use crate::backend::{Backend, Detail, Inventory, KeyProblem, Place};
 use crate::field::TextField;
 use crate::form::AddForm;
 use crate::icon::{Icon, icon};
@@ -206,9 +206,10 @@ impl TerminalTab {
     }
 }
 
-/// The shells open on one VM. Dropping the pane drops the views, which closes their ptys.
+/// The shells open on one VM or on this computer. Dropping the pane drops the views, which
+/// closes their ptys.
 pub(crate) struct TerminalPane {
-    pub(crate) vm: VmId,
+    pub(crate) place: Place,
     pub(crate) tabs: Vec<TerminalTab>,
     pub(crate) active: usize,
     /// The pane fills the window, hiding the machine list and detail header.
@@ -225,9 +226,9 @@ pub(crate) struct TerminalPane {
 }
 
 impl TerminalPane {
-    fn new(vm: VmId) -> Self {
+    fn new(place: Place) -> Self {
         Self {
-            vm,
+            place,
             tabs: Vec::new(),
             active: 0,
             maximized: false,
@@ -247,6 +248,7 @@ impl TerminalPane {
     }
 }
 
+#[allow(clippy::struct_excessive_bools)] // each is one independent thing shown or not
 pub struct AppView {
     backend: Backend,
     focus: FocusHandle,
@@ -256,6 +258,10 @@ pub struct AppView {
     work: HashMap<VmId, String>,
     filter: String,
     selected: Option<VmId>,
+    /// This computer's shells are shown in place of a VM; `selected` is then `None`.
+    local: bool,
+    /// The VM to go back to once the last of this computer's shells closes.
+    before_local: Option<VmId>,
     detail: Option<Detail>,
     tab: Tab,
     /// The stretch of events the Timeline tab asks for. A load for another is dropped.
@@ -288,7 +294,7 @@ pub struct AppView {
     /// its pty.
     terminal: Option<TerminalPane>,
     /// The other machines' shells, kept running while another machine is selected.
-    parked: HashMap<VmId, TerminalPane>,
+    parked: HashMap<Place, TerminalPane>,
     /// A host key the user is deciding on, for the selected VM.
     key_prompt: Option<KeyProblem>,
 }
@@ -303,6 +309,8 @@ impl AppView {
             work: HashMap::new(),
             filter: String::new(),
             selected: None,
+            local: false,
+            before_local: None,
             detail: None,
             tab: Tab::Overview,
             timeline: TimelineWindow::LATEST,
@@ -400,7 +408,10 @@ impl AppView {
                     }
                 }
                 let vms = &self.vms;
-                self.parked.retain(|id, _| vms.iter().any(|v| v.id == *id));
+                self.parked.retain(|place, _| match place {
+                    Place::Local => true,
+                    Place::Vm(id) => vms.iter().any(|v| v.id == *id),
+                });
             }
             Err(e) => self.message = Some((format!("loading inventory: {e:#}"), true)),
         }
@@ -423,23 +434,7 @@ impl AppView {
         if self.selected == Some(id) {
             return;
         }
-        self.selected = Some(id);
-        self.detail = None;
-        self.inline = None;
-        self.key_prompt = None;
-        self.confirm = None;
-        self.menu_open = false;
-        self.collected_at = None;
-        self.message = None;
-        self.timeline = TimelineWindow::LATEST;
-        self.scrolled_for = None;
-        // Shells keep running on the machine they belong to: park them, and bring back
-        // the new machine's.
-        if let Some(mut pane) = self.terminal.take() {
-            pane.left_on_terminal = self.tab == Tab::Terminal;
-            self.parked.insert(pane.vm, pane);
-        }
-        self.terminal = self.parked.remove(&id);
+        self.show_place(Place::Vm(id));
         self.tab = match &self.terminal {
             Some(pane) if pane.left_on_terminal => Tab::Terminal,
             _ if self.tab == Tab::Terminal => Tab::Overview,
@@ -449,19 +444,84 @@ impl AppView {
         cx.notify();
     }
 
+    /// Puts away what the window shows of one place and brings back `place`'s shells. Shells
+    /// keep running on the machine they belong to: they are parked until it is shown again.
+    fn show_place(&mut self, place: Place) {
+        (self.selected, self.local) = match place {
+            Place::Local => (None, true),
+            Place::Vm(id) => (Some(id), false),
+        };
+        self.detail = None;
+        self.inline = None;
+        self.key_prompt = None;
+        self.confirm = None;
+        self.menu_open = false;
+        self.collected_at = None;
+        self.message = None;
+        self.timeline = TimelineWindow::LATEST;
+        self.scrolled_for = None;
+        if let Some(mut pane) = self.terminal.take() {
+            pane.left_on_terminal = self.tab == Tab::Terminal;
+            self.parked.insert(pane.place, pane);
+        }
+        self.terminal = self.parked.remove(&place);
+    }
+
+    /// Shows this computer's shells, opening one when there is none.
+    pub(super) fn select_local(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search = None;
+        self.themes = None;
+        if !self.local {
+            self.before_local = self.selected;
+            self.show_place(Place::Local);
+        }
+        self.tab = Tab::Terminal;
+        if let Some(view) = self.terminal.as_ref().and_then(TerminalPane::active_view) {
+            let focus = view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        } else {
+            self.add_terminal_tab(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Where the shells on show run: this computer, or the selected VM.
+    fn place(&self) -> Option<Place> {
+        if self.local {
+            return Some(Place::Local);
+        }
+        self.selected
+            .filter(|id| self.vms.iter().any(|v| v.id == *id))
+            .map(Place::Vm)
+    }
+
+    /// The last shell on show has closed. A VM goes back to its Overview; this computer has
+    /// nothing else to show, so the VM shown before it comes back.
+    fn leave_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal = None;
+        self.tab = Tab::Overview;
+        window.focus(&self.focus, cx);
+        if std::mem::take(&mut self.local)
+            && let Some(id) = self.before_local.take()
+            && self.vms.iter().any(|v| v.id == id)
+        {
+            self.select(id, cx);
+        }
+    }
+
     /// Selects a tab, opening a shell the first time the Terminal tab is shown.
     pub(crate) fn select_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
         self.inline = None;
         if tab == Tab::Terminal {
-            let Some(id) = self
-                .selected
-                .and_then(|id| self.vms.iter().find(|v| v.id == id))
-                .map(|vm| vm.id)
-            else {
+            let Some(place) = self.place() else {
                 return;
             };
-            if self.terminal.as_ref().is_some_and(|pane| pane.vm != id) {
+            if self
+                .terminal
+                .as_ref()
+                .is_some_and(|pane| pane.place != place)
+            {
                 self.terminal = None;
             }
             if self.terminal.is_none() {
@@ -481,21 +541,22 @@ impl AppView {
 
     /// Adds a shell to the Terminal tab and focuses it, opening the pane if needed.
     fn add_terminal_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .selected
-            .and_then(|id| self.vms.iter().find(|v| v.id == id))
-            .map(|vm| vm.id)
-        else {
+        let Some(place) = self.place() else {
             return;
         };
-        if self.terminal.as_ref().is_some_and(|pane| pane.vm != id) {
+        if self
+            .terminal
+            .as_ref()
+            .is_some_and(|pane| pane.place != place)
+        {
             self.terminal = None;
         }
         let backend = self.backend.clone();
-        let view = cx.new(|cx| TerminalView::new(backend, id, cx));
-        let vm_for_exit = id;
+        let view = cx.new(|cx| TerminalView::new(backend, place, cx));
         let focus = view.read(cx).focus_handle().clone();
-        let pane = self.terminal.get_or_insert_with(|| TerminalPane::new(id));
+        let pane = self
+            .terminal
+            .get_or_insert_with(|| TerminalPane::new(place));
         let tab_title: SharedString = format!("Terminal {}", pane.next_tab).into();
         pane.next_tab += 1;
         let shell_title: SharedString = format!("Shell {}", pane.next_shell).into();
@@ -513,7 +574,7 @@ impl AppView {
             zoomed: None,
         });
         pane.active = pane.tabs.len() - 1;
-        Self::close_when_exited(&view, vm_for_exit, leaf_id, window, cx);
+        Self::close_when_exited(&view, place, leaf_id, window, cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -522,16 +583,20 @@ impl AppView {
     /// dropped connection leaves the pane open with Reconnect.
     fn close_when_exited(
         view: &Entity<TerminalView>,
-        vm: VmId,
+        place: Place,
         leaf: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.subscribe_in(view, window, move |this, _, _: &ShellExited, window, cx| {
-            if this.terminal.as_ref().is_some_and(|pane| pane.vm == vm) {
+            if this
+                .terminal
+                .as_ref()
+                .is_some_and(|pane| pane.place == place)
+            {
                 this.close_terminal_leaf(leaf, window, cx);
             } else {
-                this.close_parked_leaf(vm, leaf, cx);
+                this.close_parked_leaf(place, leaf, cx);
             }
         })
         .detach();
@@ -539,8 +604,8 @@ impl AppView {
 
     /// Closes shell `leaf` of a machine that is not selected, and its pane with its last
     /// shell.
-    fn close_parked_leaf(&mut self, vm: VmId, leaf: u64, cx: &mut Context<Self>) {
-        let Some(pane) = self.parked.get_mut(&vm) else {
+    fn close_parked_leaf(&mut self, place: Place, leaf: u64, cx: &mut Context<Self>) {
+        let Some(pane) = self.parked.get_mut(&place) else {
             return;
         };
         pane.tabs.retain_mut(|tab| {
@@ -551,40 +616,45 @@ impl AppView {
         });
         pane.active = pane.active.min(pane.tabs.len().saturating_sub(1));
         if pane.tabs.is_empty() {
-            self.parked.remove(&vm);
+            self.parked.remove(&place);
         }
         cx.notify();
     }
 
-    /// Closes every shell on `vm`, from its machine tab.
+    /// Closes every shell on `place`, from its machine tab.
     pub(super) fn close_machine_shells(
         &mut self,
-        vm: VmId,
+        place: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.terminal.as_ref().is_some_and(|pane| pane.vm == vm) {
-            self.terminal = None;
+        if self
+            .terminal
+            .as_ref()
+            .is_some_and(|pane| pane.place == place)
+        {
             if self.tab == Tab::Terminal {
-                self.tab = Tab::Overview;
+                self.leave_terminal(window, cx);
+            } else {
+                self.terminal = None;
+                window.focus(&self.focus, cx);
             }
-            window.focus(&self.focus, cx);
         }
-        self.parked.remove(&vm);
+        self.parked.remove(&place);
         cx.notify();
     }
 
     /// The machines shown as tabs in the top bar: those with shells, in the order their
     /// shells were opened, then the selected machine if it has none.
-    pub(super) fn machine_tabs(&self) -> Vec<(VmId, bool)> {
+    pub(super) fn machine_tabs(&self) -> Vec<(Place, bool)> {
         let mut panes: Vec<&TerminalPane> =
             self.terminal.iter().chain(self.parked.values()).collect();
         panes.sort_by_key(|p| p.opened);
-        let mut tabs: Vec<(VmId, bool)> = panes.into_iter().map(|p| (p.vm, true)).collect();
+        let mut tabs: Vec<(Place, bool)> = panes.into_iter().map(|p| (p.place, true)).collect();
         if let Some(id) = self.selected
-            && !tabs.iter().any(|(vm, _)| *vm == id)
+            && !tabs.iter().any(|(place, _)| *place == Place::Vm(id))
         {
-            tabs.push((id, false));
+            tabs.push((Place::Vm(id), false));
         }
         tabs
     }
@@ -628,9 +698,7 @@ impl AppView {
             }
         };
         if empty {
-            self.terminal = None;
-            self.tab = Tab::Overview;
-            window.focus(&self.focus, cx);
+            self.leave_terminal(window, cx);
         } else if let Some(view) = self.terminal.as_ref().and_then(TerminalPane::active_view) {
             let focus = view.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
@@ -680,10 +748,9 @@ impl AppView {
         {
             return;
         }
-        let vm = pane.vm;
+        let place = pane.place;
         let backend = self.backend.clone();
-        let view = cx.new(|cx| TerminalView::new(backend, vm, cx));
-        let vm_for_exit = vm;
+        let view = cx.new(|cx| TerminalView::new(backend, place, cx));
         let focus = view.read(cx).focus_handle().clone();
         let Some(pane) = self.terminal.as_mut() else {
             return;
@@ -707,7 +774,7 @@ impl AppView {
             tab.focused = leaf_id;
             tab.zoomed = None;
         }
-        Self::close_when_exited(&view, vm_for_exit, leaf_id, window, cx);
+        Self::close_when_exited(&view, place, leaf_id, window, cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -749,9 +816,7 @@ impl AppView {
             pane.tabs.is_empty()
         };
         if empty {
-            self.terminal = None;
-            self.tab = Tab::Overview;
-            window.focus(&self.focus, cx);
+            self.leave_terminal(window, cx);
         } else if let Some(view) = self.terminal.as_ref().and_then(TerminalPane::active_view) {
             let focus = view.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
@@ -958,7 +1023,8 @@ impl AppView {
         let terminal = self.tab == Tab::Terminal;
         match key {
             "b" => self.toggle_machines(cx),
-            "i" if terminal => {
+            "l" => self.select_local(window, cx),
+            "i" if terminal && !self.local => {
                 self.show_inspector = !self.show_inspector;
                 cx.notify();
             }
@@ -1930,6 +1996,14 @@ impl AppView {
         if let Some(pane) = self.render_overlay(cx) {
             return pane;
         }
+        if self.local {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_terminal(cx))
+                .into_any_element();
+        }
         let Some(vm) = self
             .selected
             .and_then(|id| self.vms.iter().find(|v| v.id == id))
@@ -2024,7 +2098,7 @@ impl AppView {
             .pr(px(6.))
             .pb(px(6.))
             .child(body)
-            .when(self.show_inspector && !pane.maximized, |d| {
+            .when(self.show_inspector && !pane.maximized && !self.local, |d| {
                 d.child(div().pt(px(6.)).flex().child(self.inspector(cx)))
             });
         div()
@@ -2313,14 +2387,17 @@ impl AppView {
                             )
                     })),
             )
-            .child(
-                icon_button("terminal-inspector", Icon::Sidebar, inspector).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.show_inspector = !this.show_inspector;
-                        cx.notify();
-                    },
-                )),
-            )
+            // This computer has no collected state to inspect.
+            .when(pane.place != Place::Local, |d| {
+                d.child(
+                    icon_button("terminal-inspector", Icon::Sidebar, inspector).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.show_inspector = !this.show_inspector;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(
                 icon_button("terminal-new", Icon::Plus, false)
                     .on_click(cx.listener(|this, _, window, cx| this.add_terminal_tab(window, cx))),
@@ -2740,6 +2817,7 @@ impl Render for AppView {
             .and_then(|id| self.vms.iter().find(|v| v.id == id))
         {
             Some(vm) => format!("VMDesk — {}", vm.name),
+            None if self.local => format!("VMDesk — {}", shell::LOCAL_NAME),
             None => "VMDesk".to_owned(),
         };
         window.set_window_title(&title);

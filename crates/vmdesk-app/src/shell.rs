@@ -5,12 +5,15 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::
 use vmdesk_core::{Headline, Vm};
 
 use super::{AppView, headline_tone};
+use crate::backend::Place;
 use crate::icon::{Icon, icon};
 use crate::kit::{dot, label};
 use crate::theme::{CONTROL_HEIGHT, palette, radius, space, text, tint, tone_color};
 
 pub(super) const SIDEBAR_WIDTH: f32 = 264.;
 const RAIL_WIDTH: f32 = 56.;
+/// What the window calls the computer it runs on.
+pub(super) const LOCAL_NAME: &str = "This computer";
 
 /// Where a machine sits in the list: what needs you comes right after what works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,8 +52,18 @@ impl AppView {
         let machines: Vec<AnyElement> = self
             .machine_tabs()
             .into_iter()
-            .filter_map(|(id, shells)| self.vms.iter().find(|v| v.id == id).map(|vm| (vm, shells)))
-            .map(|(vm, shells)| self.machine_tab(vm, shells, cx).into_any_element())
+            .filter_map(|(place, shells)| {
+                let (name, color) = match place {
+                    Place::Local => (LOCAL_NAME.to_owned(), palette().accent),
+                    Place::Vm(id) => {
+                        let vm = self.vms.iter().find(|v| v.id == id)?;
+                        let tone = headline_tone(self.headline(vm));
+                        (vm.name.clone(), tone_color(tone))
+                    }
+                };
+                let tab = self.machine_tab(place, name, color, shells, cx);
+                Some(tab.into_any_element())
+            })
             .collect();
         let leading = div()
             .flex()
@@ -90,13 +103,19 @@ impl AppView {
 
     /// One open machine in the top bar. A machine with shells keeps them running while you
     /// look at another; its × closes them.
-    fn machine_tab(&self, vm: &Vm, shells: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = vm.id;
-        let selected = self.selected == Some(id);
+    fn machine_tab(
+        &self,
+        place: Place,
+        name: String,
+        color: u32,
+        shells: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = self.place() == Some(place);
         div()
-            .id(SharedString::from(format!("machine-tab-{id}")))
+            .id(SharedString::from(format!("machine-tab-{place}")))
             .debug_selector({
-                let name = vm.name.clone();
+                let name = name.clone();
                 move || format!("machine-tab: {name}")
             })
             .h(px(28.))
@@ -117,9 +136,12 @@ impl AppView {
             .when(!selected, |d| d.hover(|s| s.bg(rgb(palette().hover))))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.close_search(window, cx);
-                this.select(id, cx);
+                match place {
+                    Place::Local => this.select_local(window, cx),
+                    Place::Vm(id) => this.select(id, cx),
+                }
             }))
-            .child(dot(tone_color(headline_tone(self.headline(vm))), 7.))
+            .child(dot(color, 7.))
             .child(
                 div()
                     .text_size(text::META)
@@ -133,13 +155,13 @@ impl AppView {
                     } else {
                         palette().text_secondary
                     }))
-                    .child(vm.name.clone()),
+                    .child(name),
             )
             .when(shells, |d| {
                 d.child(icon(Icon::Terminal, px(11.), palette().text_muted))
                     .child(
                         div()
-                            .id(SharedString::from(format!("machine-tab-close-{id}")))
+                            .id(SharedString::from(format!("machine-tab-close-{place}")))
                             .size(px(18.))
                             .flex()
                             .items_center()
@@ -149,7 +171,7 @@ impl AppView {
                             .child(icon(Icon::Close, px(10.), palette().text_muted))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_machine_shells(id, window, cx);
+                                this.close_machine_shells(place, window, cx);
                             })),
                     )
             })
@@ -237,6 +259,7 @@ impl AppView {
                             })),
                     ),
             )
+            .child(div().px(space::S).pb(space::M).child(self.local_row(cx)))
             .child(
                 div()
                     .id("vm-list")
@@ -280,6 +303,37 @@ impl AppView {
             .into_any_element()
     }
 
+    /// This computer, above the VMs: a click opens a shell here.
+    fn local_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.local;
+        div()
+            .id("local-terminal")
+            .debug_selector(|| "local-terminal".to_owned())
+            .h(px(34.))
+            .px(space::S)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(radius::L)
+            .cursor_pointer()
+            .when(selected, |d| d.bg(rgb(palette().hover)))
+            .when(!selected, |d| d.hover(|s| s.bg(tint(palette().hover))))
+            .child(icon(Icon::Terminal, px(14.), palette().accent))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(text::BODY)
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .child(LOCAL_NAME),
+            )
+            .child(label("local shell"))
+            .on_click(cx.listener(|this, _, window, cx| this.select_local(window, cx)))
+    }
+
     /// The collapsed machine list: each machine's initials with its status, and Add.
     pub(super) fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut vms: Vec<&Vm> = self.visible();
@@ -298,6 +352,21 @@ impl AppView {
             .bg(rgb(palette().surface))
             .border_r_1()
             .border_color(rgb(palette().border))
+            .child(
+                div()
+                    .id("rail-local")
+                    .debug_selector(|| "rail-local".to_owned())
+                    .size(px(38.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(radius::L)
+                    .cursor_pointer()
+                    .when(self.local, |d| d.bg(tint(palette().accent)))
+                    .when(!self.local, |d| d.hover(|s| s.bg(rgb(palette().hover))))
+                    .child(icon(Icon::Terminal, px(15.), palette().accent))
+                    .on_click(cx.listener(|this, _, window, cx| this.select_local(window, cx))),
+            )
             .children(vms.into_iter().map(|vm| {
                 let id = vm.id;
                 let selected = self.selected == Some(id);

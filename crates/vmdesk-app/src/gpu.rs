@@ -82,13 +82,20 @@ pub fn trim_drivers() {
 /// environment. Without this a terminal started by the app inherits "no GL drivers" and
 /// cannot create its OpenGL context.
 pub fn restore_child_env(cmd: &mut Command) {
-    let Some(added) = std::env::var_os(DONE) else {
-        return;
-    };
-    for name in added_names(&added.to_string_lossy()) {
+    for name in added_env() {
         cmd.env_remove(name);
     }
-    cmd.env_remove(DONE);
+}
+
+/// The variables [`trim_drivers`] added to this process, its marker included.
+pub fn added_env() -> Vec<String> {
+    let Some(added) = std::env::var_os(DONE) else {
+        return Vec::new();
+    };
+    added_names(&added.to_string_lossy())
+        .chain([DONE])
+        .map(str::to_owned)
+        .collect()
 }
 
 fn added_names(marker: &str) -> impl Iterator<Item = &str> {

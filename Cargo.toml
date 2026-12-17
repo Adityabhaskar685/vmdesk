@@ -64,6 +64,9 @@ gpui          = { version = "=0.3.0", default-features = false, features = ["way
 gpui_platform = { version = "=0.3.0", default-features = false }
 
 
+# shells on this computer
+pty-process = { version = "0.5", features = ["async"] }
+
 # networking / platform
 netdev      = "0.46"
 if-watch    = { version = "3", features = ["tokio"]}

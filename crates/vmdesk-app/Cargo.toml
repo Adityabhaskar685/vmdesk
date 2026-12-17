@@ -18,6 +18,7 @@ vmdesk-collect = { workspace = true, features = ["remote"] }
 vmdesk-terminal.workspace = true
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+pty-process.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "fs", "process"] }
 anyhow.workspace = true
 chrono.workspace = true

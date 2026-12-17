@@ -1,6 +1,6 @@
 //! The live terminal behind one embedded terminal tab.
 //!
-//! A task on the tokio runtime owns the SSH pty. It reads output into a libghostty-vt
+//! A task on the tokio runtime owns the pty, over SSH or local. It reads output into a libghostty-vt
 //! [`Terminal`] that the GPUI view locks to draw, and writes the bytes the view encodes
 //! back to the pty. Parsing a flood of output can take a whole core, so it never runs on
 //! the UI thread.
@@ -8,11 +8,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vmdesk_core::VmId;
-use vmdesk_db::Db;
 use vmdesk_terminal::Terminal;
+use vmdesk_transport::{ShellReader, ShellWriter, Transport};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Place};
+use crate::local_shell::{self, LocalReader, LocalWriter};
 
 /// The terminal a view and its pump share. The view locks it briefly to draw and to apply
 /// input; the pump locks it while it parses output.
@@ -65,13 +65,13 @@ impl Drop for TerminalSession {
 
 impl TerminalSession {
     /// Starts connecting in the background. `term` must be the terminal the view draws.
-    pub fn start(backend: &Backend, vm: VmId, term: &SharedTerm) -> Self {
+    pub fn start(backend: &Backend, place: Place, term: &SharedTerm) -> Self {
         let (events_tx, events) = async_channel::unbounded();
         let (input, input_rx) = async_channel::unbounded();
         let dirty = Arc::new(AtomicBool::new(false));
         let task = backend.handle().spawn(run(
-            backend.db.clone(),
-            vm,
+            backend.clone(),
+            place,
             term.clone(),
             events_tx,
             input_rx,
@@ -103,9 +103,106 @@ impl TerminalSession {
     }
 }
 
+/// The shell's output, over SSH or from a local pty.
+enum Reader {
+    Ssh(ShellReader),
+    Local(LocalReader),
+}
+
+impl Reader {
+    /// `0` means the shell closed.
+    async fn read(&mut self, buf: &mut [u8]) -> anyhow::Result<usize> {
+        Ok(match self {
+            Self::Ssh(reader) => reader.read(buf).await?,
+            Self::Local(reader) => reader.read(buf).await?,
+        })
+    }
+}
+
+/// The shell's input and window size.
+enum Writer {
+    Ssh(ShellWriter),
+    Local(LocalWriter),
+}
+
+impl Writer {
+    async fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        match self {
+            Self::Ssh(writer) => writer.write(bytes).await?,
+            // This fails only once the shell has gone, which the reader reports as its exit.
+            Self::Local(writer) => {
+                if let Err(e) = writer.write(bytes).await {
+                    tracing::debug!(error = %e, "writing to a local shell");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn resize(&self, cols: u16, rows: u16) -> anyhow::Result<()> {
+        match self {
+            Self::Ssh(writer) => writer.resize(cols, rows, 0, 0).await?,
+            Self::Local(writer) => writer.resize(cols, rows)?,
+        }
+        Ok(())
+    }
+}
+
+/// A live shell, and for one on a VM the connection it runs over.
+struct Opened {
+    name: String,
+    reader: Reader,
+    writer: Writer,
+    transport: Option<Transport>,
+}
+
+impl Opened {
+    async fn close(self) {
+        if let Writer::Ssh(writer) = &self.writer {
+            writer.close().await;
+        }
+        if let Some(transport) = &self.transport {
+            transport.close_all().await;
+        }
+    }
+}
+
+async fn open(backend: &Backend, place: Place, cols: u16, rows: u16) -> anyhow::Result<Opened> {
+    let vm = match place {
+        Place::Local => {
+            let home = dirs::home_dir();
+            let (reader, writer) =
+                local_shell::open(&backend.local_shell, home.as_deref(), cols, rows)?;
+            return Ok(Opened {
+                name: "this computer".to_owned(),
+                reader: Reader::Local(reader),
+                writer: Writer::Local(writer),
+                transport: None,
+            });
+        }
+        Place::Vm(vm) => vm,
+    };
+    let (target, transport, session) = crate::backend::connect(&backend.db, vm).await?;
+    match session.open_shell(cols, rows).await {
+        Ok(shell) => {
+            let (reader, writer) = shell.split();
+            Ok(Opened {
+                name: target.name,
+                reader: Reader::Ssh(reader),
+                writer: Writer::Ssh(writer),
+                transport: Some(transport),
+            })
+        }
+        Err(e) => {
+            transport.close_all().await;
+            Err(e.into())
+        }
+    }
+}
+
 async fn run(
-    db: Db,
-    vm: VmId,
+    backend: Backend,
+    place: Place,
     term: SharedTerm,
     events: async_channel::Sender<TermEvent>,
     input: async_channel::Receiver<Input>,
@@ -116,77 +213,84 @@ async fn run(
         let terminal = term.lock().unwrap();
         (terminal.cols(), terminal.rows())
     };
-    let (target, transport, session) = match crate::backend::connect(&db, vm).await {
-        Ok(parts) => parts,
-        Err(e) => {
-            let _ = events.try_send(TermEvent::Status(Some("Not connected".into())));
-            let _ = events.try_send(TermEvent::Closed(Ended::Lost(format!("{e:#}"))));
-            return;
-        }
-    };
-    let shell = match session.open_shell(cols, rows).await {
+    let mut shell = match open(&backend, place, cols, rows).await {
         Ok(shell) => shell,
         Err(e) => {
-            transport.close_all().await;
             let _ = events.try_send(TermEvent::Status(Some("Not connected".into())));
             let _ = events.try_send(TermEvent::Closed(Ended::Lost(format!("{e:#}"))));
             return;
         }
     };
-    let (mut reader, writer) = shell.split();
-    let mut ended = None;
-    let mut buf = vec![0u8; 64 * 1024];
     // The pty is live; the view can stop showing "Connecting…".
     if events.try_send(TermEvent::Status(None)).is_err() {
-        writer.close().await;
-        transport.close_all().await;
+        shell.close().await;
         return;
     }
-    tracing::info!(vm = %target.name, "terminal shell opened");
+    tracing::info!(on = %shell.name, "terminal shell opened");
 
+    // Side by side, so a write waiting for the shell to read never stops its output being
+    // read: the shell may be waiting for that before it reads on.
+    let ended = tokio::select! {
+        ended = pump_output(&mut shell.reader, &term, &dirty, &events) => ended,
+        ended = pump_input(&mut shell.writer, &term, &input) => ended,
+    };
+    let ended = ended.unwrap_or_else(|| Ended::Lost("disconnected".to_owned()));
+    tracing::info!(on = %shell.name, ?ended, "terminal shell ended");
+    shell.close().await;
+    let _ = events.try_send(TermEvent::Closed(ended));
+}
+
+/// Feeds the shell's output to the terminal until it ends. `None` when the view went away.
+async fn pump_output(
+    reader: &mut Reader,
+    term: &SharedTerm,
+    dirty: &AtomicBool,
+    events: &async_channel::Sender<TermEvent>,
+) -> Option<Ended> {
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
-        tokio::select! {
-            message = input.recv() => match message {
-                Ok(Input::Bytes(bytes)) => {
-                    if let Err(e) = writer.write(&bytes).await {
-                        ended = Some(Ended::Lost(format!("{e:#}")));
-                        break;
-                    }
+        match reader.read(&mut buf).await {
+            Ok(0) => return Some(Ended::Exited),
+            Ok(n) => {
+                term.lock().unwrap().write(&buf[..n]);
+                if !changed(dirty, events) {
+                    return None;
                 }
-                Ok(Input::Resize { cols, rows, cell_width, cell_height }) => {
-                    term.lock().unwrap().resize(cols, rows, u32::from(cell_width), u32::from(cell_height));
-                    if let Err(e) = writer.resize(cols, rows, 0, 0).await {
-                        ended = Some(Ended::Lost(format!("{e:#}")));
-                        break;
-                    }
-                }
-                // The view went away, so there is nothing left to show.
-                Err(_) => break,
-            },
-            read = reader.read(&mut buf) => match read {
-                Ok(0) => {
-                    ended = Some(Ended::Exited);
-                    break;
-                }
-                Ok(n) => {
-                    term.lock().unwrap().write(&buf[..n]);
-                    if !changed(&dirty, &events) {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    ended = Some(Ended::Lost(format!("{e:#}")));
-                    break;
-                }
-            },
+            }
+            Err(e) => return Some(Ended::Lost(format!("{e:#}"))),
         }
     }
+}
 
-    let ended = ended.unwrap_or_else(|| Ended::Lost("disconnected".to_owned()));
-    tracing::info!(vm = %target.name, ?ended, "terminal shell ended");
-    writer.close().await;
-    transport.close_all().await;
-    let _ = events.try_send(TermEvent::Closed(ended));
+/// Sends the view's input to the shell until that fails. `None` when the view went away.
+async fn pump_input(
+    writer: &mut Writer,
+    term: &SharedTerm,
+    input: &async_channel::Receiver<Input>,
+) -> Option<Ended> {
+    while let Ok(message) = input.recv().await {
+        let sent = match message {
+            Input::Bytes(bytes) => writer.write(&bytes).await,
+            Input::Resize {
+                cols,
+                rows,
+                cell_width,
+                cell_height,
+            } => {
+                term.lock().unwrap().resize(
+                    cols,
+                    rows,
+                    u32::from(cell_width),
+                    u32::from(cell_height),
+                );
+                writer.resize(cols, rows).await
+            }
+        };
+        if let Err(e) = sent {
+            return Some(Ended::Lost(format!("{e:#}")));
+        }
+    }
+    None
 }
 
 /// Tells the view to redraw, at most once until it takes the previous request.

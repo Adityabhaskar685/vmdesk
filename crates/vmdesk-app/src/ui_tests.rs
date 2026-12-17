@@ -24,7 +24,8 @@ fn env() -> Env {
         .unwrap();
     let db = rt.block_on(vmdesk_db::Db::open_in_memory()).unwrap();
     let dir = std::env::temp_dir().join(format!("vmdesk-ui-{}", VmId::new()));
-    let backend = Backend::new(rt.handle().clone(), db, dir);
+    let mut backend = Backend::new(rt.handle().clone(), db, dir);
+    backend.local_shell = "/bin/sh".into();
     Env { rt, backend }
 }
 
@@ -1397,10 +1398,13 @@ fn shells_keep_running_on_their_machine_while_another_is_selected(cx: &mut TestA
     view.read_with(cx, |v, _| {
         assert!(v.terminal.is_none(), "the other machine has no shells");
         assert!(
-            v.parked.contains_key(&lab),
+            v.parked.contains_key(&Place::Vm(lab)),
             "lab's shells are parked, not closed"
         );
-        assert_eq!(v.machine_tabs(), vec![(lab, true), (other, false)]);
+        assert_eq!(
+            v.machine_tabs(),
+            vec![(Place::Vm(lab), true), (Place::Vm(other), false)]
+        );
     });
     assert!(shown(cx, "machine-tab: lab"));
 
@@ -1421,9 +1425,13 @@ fn shells_keep_running_on_their_machine_while_another_is_selected(cx: &mut TestA
         assert!(v.parked.is_empty());
     });
 
-    view.update_in(cx, |v, window, cx| v.close_machine_shells(lab, window, cx));
+    view.update_in(cx, |v, window, cx| {
+        v.close_machine_shells(Place::Vm(lab), window, cx);
+    });
     wait(cx, &view, "lab's shells closed", |v| v.terminal.is_none());
-    view.read_with(cx, |v, _| assert_eq!(v.machine_tabs(), vec![(lab, false)]));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.machine_tabs(), vec![(Place::Vm(lab), false)]);
+    });
 }
 
 #[gpui::test]
@@ -1537,4 +1545,89 @@ fn a_favourite_is_set_from_the_menu_and_listed_first(cx: &mut TestAppContext) {
     click(cx, "favourite");
     wait(cx, &view, "lab back in its place", |v| first(v) != lab);
     assert!(!shown(cx, "lab favourite"));
+}
+
+#[gpui::test]
+fn a_local_shell_runs_beside_a_vm_and_exit_goes_back_to_it(cx: &mut TestAppContext) {
+    let env = env();
+    let lab = seed_vm(&env, AgentState::Unknown, None);
+    let (view, cx) = open_lab(cx, &env);
+
+    click(cx, "local-terminal");
+    wait(cx, &view, "a local shell", |v| {
+        v.local && active_leaf_ids(v).len() == 1
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!((v.selected, v.tab), (None, Tab::Terminal));
+        assert_eq!(v.machine_tabs(), vec![(Place::Local, true)]);
+    });
+    assert!(shown(cx, "machine-tab: This computer"));
+    assert!(!shown(cx, "inspector"), "there is no VM to inspect");
+    let shell = view.read_with(cx, |v, _| shell_view(v, active_leaf_ids(v)[0]));
+
+    // It keeps running while a VM is looked at, and the shortcut brings it back.
+    view.update(cx, |v, cx| v.select(lab, cx));
+    wait(cx, &view, "lab", |v| v.detail.is_some() && v.busy.is_none());
+    view.read_with(cx, |v, _| {
+        assert!(!v.local && v.parked.contains_key(&Place::Local));
+        assert_eq!(v.tab, Tab::Overview);
+    });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus.clone(), cx));
+    cx.simulate_keystrokes("ctrl-shift-l");
+    wait(cx, &view, "the local shell again", |v| v.local);
+    view.read_with(cx, |v, _| {
+        assert_eq!(shell_view(v, active_leaf_ids(v)[0]), shell, "the same one");
+    });
+
+    // Typed into a real shell: it exits, its pane closes and lab comes back.
+    settle(cx);
+    cx.simulate_keystrokes("e x i t enter");
+    wait(cx, &view, "lab after exit", |v| {
+        !v.local && v.selected == Some(lab) && v.terminal.is_none()
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.machine_tabs(), vec![(Place::Vm(lab), false)]);
+    });
+}
+
+#[gpui::test]
+fn a_local_shell_needs_no_vm(cx: &mut TestAppContext) {
+    let env = env();
+    cx.executor().allow_parking();
+    let backend = env.backend.clone();
+    let (view, cx) = cx.add_window_view(|_, cx| AppView::new(backend, None, cx));
+    settle(cx);
+    click(cx, "local-terminal");
+    wait(cx, &view, "a local shell", |v| {
+        active_leaf_ids(v).len() == 1
+    });
+
+    view.update_in(cx, |v, window, cx| {
+        v.close_machine_shells(Place::Local, window, cx);
+    });
+    wait(cx, &view, "it to close", |v| {
+        !v.local && v.terminal.is_none() && v.tab == Tab::Overview
+    });
+}
+
+/// More input than a pty holds, to a shell that echoes it: writing must not wait on output
+/// that is not being read.
+#[gpui::test]
+fn a_large_paste_into_a_local_shell_does_not_stall(cx: &mut TestAppContext) {
+    let env = env();
+    cx.executor().allow_parking();
+    let backend = env.backend.clone();
+    let (view, cx) = cx.add_window_view(|_, cx| AppView::new(backend, None, cx));
+    settle(cx);
+    click(cx, "local-terminal");
+    wait(cx, &view, "a local shell", |v| {
+        active_leaf_ids(v).len() == 1
+    });
+    let shell = view.read_with(cx, |v, _| shell_view(v, active_leaf_ids(v)[0]));
+    let mut input = ": a line long enough to fill the buffers\n".repeat(5000);
+    input.push_str("exit\n");
+    shell.read_with(cx, |s, _| s.send(input.into_bytes()));
+    wait(cx, &view, "the shell to read it all and exit", |v| {
+        v.terminal.is_none()
+    });
 }

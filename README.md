@@ -131,6 +131,10 @@ support and bracketed paste, and resizing the window resizes the remote pty.
 - **Tabs.** The strip above the shells holds one tab per set of shells; **+** opens another.
 - **Several machines at once.** A machine's shells keep running while you look at another
   machine; its tab in the top bar brings them back, and the tab's × closes them.
+- **This computer.** **This computer**, above the machine list, opens your own shell (`$SHELL`,
+  in your home directory) in the same Ghostty-based tabs and splits. Ctrl+Shift+L opens it from
+  anywhere, and it keeps running while you look at a VM. Closing its last shell goes back to the
+  VM you came from.
 - **Inspector.** The panel on the right shows the machine's state beside its shells: what you
   were working on, load, memory, the fullest disk and what runs there.
 - **Closing.** `exit` or Ctrl+D closes the shell's card, and the last card closes the tab. A
@@ -179,6 +183,7 @@ run. Ghostty's themes are read only when the picker opens.
 | Ctrl+Shift+T / Ctrl+Shift+W | New tab of shells / close the shell |
 | Ctrl+Shift+M | Fill the window with the terminal, or restore |
 | Ctrl+Shift+I | Show or hide the inspector |
+| Ctrl+Shift+L | Open a terminal on this computer |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste in the terminal |
 
 ## Use the CLI

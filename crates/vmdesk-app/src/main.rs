@@ -10,6 +10,7 @@ mod form;
 mod gpu;
 mod icon;
 mod kit;
+mod local_shell;
 mod overview;
 mod search_view;
 mod term_keys;
